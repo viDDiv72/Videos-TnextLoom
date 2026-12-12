@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>TnextLoom</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="logo">
+        <svg width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="13" fill="#6366f1"/><path d="M11 8.5 L20 14 L11 19.5 Z" fill="white"/></svg>
+        <span>TnextLoom</span>
+      </div>
+      <nav class="tabs">
+        <button class="tab active" data-tab="record">Grabar</button>
+        <button class="tab" data-tab="library">Mi Biblioteca</button>
+        <button class="tab" data-tab="editor">Editor</button>
+        <button class="tab" data-tab="settings">Ajustes</button>
+      </nav>
+    </header>
+
+    <main class="content">
+      <!-- TAB: GRABAR -->
+      <section id="tab-record" class="tab-panel active">
+        <div class="record-layout">
+          <div class="record-preview">
+            <h2>Vista previa de la cámara</h2>
+            <div class="video-preview-container">
+              <video id="camera-preview" autoplay muted playsinline></video>
+              <div class="preview-empty" id="camera-empty">La cámara no está activa</div>
+            </div>
+            <div class="audio-meter">
+              <span>Micrófono</span>
+              <div class="meter-bar"><div id="mic-level"></div></div>
+            </div>
+          </div>
+
+          <div class="record-config">
+            <h2>Configuración de grabación</h2>
+
+            <div class="config-block">
+              <label>Modo de grabación</label>
+              <div class="mode-selector">
+                <button class="mode-btn active" data-mode="screen-camera">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="14" height="10" rx="2"/><rect x="15" y="12" width="7" height="7" rx="1.5"/></svg>
+                  <span>Pantalla + Cámara</span>
+                </button>
+                <button class="mode-btn" data-mode="screen">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="4" width="20" height="13" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/></svg>
+                  <span>Solo pantalla</span>
+                </button>
+                <button class="mode-btn" data-mode="camera">
+                  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="14" height="12" rx="2"/><path d="M16 10 L21 7 V17 L16 14"/></svg>
+                  <span>Solo cámara</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="config-block" id="screen-source-block">
+              <label>Fuente</label>
+              <select id="source-select">
+                <option value="">Seleccionando fuentes…</option>
+              </select>
+            </div>
+
+            <div class="config-block">
+              <label>Dispositivos</label>
+              <div class="device-grid">
+                <select id="camera-select"></select>
+                <select id="mic-select"></select>
+              </div>
+            </div>
+
+            <div class="config-block">
+              <label>Calidad</label>
+              <select id="quality-select">
+                <option value="720">720p (rápida)</option>
+                <option value="1080" selected>1080p (recomendada)</option>
+                <option value="4k">4K (máxima)</option>
+              </select>
+            </div>
+
+            <div class="config-block">
+              <label class="checkbox-label">
+                <input type="checkbox" id="bubble-cam" checked>
+                Mostrar burbuja de cámara flotante
+              </label>
+              <label class="checkbox-label">
+                <input type="checkbox" id="countdown-enable" checked>
+                Cuenta atrás de 3 segundos
+              </label>
+            </div>
+
+            <button class="btn-primary btn-record" id="btn-start-recording">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="9"/></svg>
+              Empezar a grabar
+            </button>
+          </div>
+        </div>
+
+        <!-- Countdown overlay -->
+        <div id="countdown-overlay" class="hidden">
+          <div id="countdown-number">3</div>
+        </div>
+
+        <!-- Recording HUD -->
+        <div id="recording-hud" class="hidden">
+          <div class="hud-content">
+            <span class="rec-dot"></span>
+            <span id="rec-time">00:00</span>
+            <button class="btn-hud btn-stop" id="btn-stop-recording">Detener</button>
+            <button class="btn-hud btn-pause" id="btn-pause-recording">Pausar</button>
+            <button class="btn-hud btn-cancel" id="btn-cancel-recording">Cancelar</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: BIBLIOTECA -->
+      <section id="tab-library" class="tab-panel">
+        <div class="library-header">
+          <h2>Mi Biblioteca</h2>
+          <button class="btn-secondary" id="btn-refresh-library">Actualizar</button>
+        </div>
+        <div id="recordings-list" class="recordings-grid"></div>
+      </section>
+
+      <!-- TAB: EDITOR -->
+      <section id="tab-editor" class="tab-panel">
+        <div class="editor-empty" id="editor-empty">
+          <h3>No hay vídeo cargado</h3>
+          <p>Selecciona un vídeo de tu biblioteca para editarlo</p>
+          <button class="btn-secondary" id="btn-goto-library">Ir a la biblioteca</button>
+        </div>
+        <div class="editor-layout hidden" id="editor-layout">
+          <div class="editor-video">
+            <video id="editor-video" controls playsinline></video>
+            <canvas id="annotation-canvas"></canvas>
+            <div class="annotation-tools">
+              <button class="tool-btn active" data-tool="select" title="Seleccionar">⬚</button>
+              <button class="tool-btn" data-tool="arrow" title="Flecha">↗</button>
+              <button class="tool-btn" data-tool="rect" title="Cuadro">▭</button>
+              <button class="tool-btn" data-tool="text" title="Texto">T</button>
+              <button class="tool-btn" data-tool="pen" title="Dibujo libre">✎</button>
+              <input type="color" id="annotation-color" value="#ff4757" title="Color">
+              <button class="tool-btn" id="btn-clear-annotations" title="Borrar anotaciones">🗑</button>
+            </div>
+          </div>
+          <div class="editor-timeline">
+            <div class="timeline-controls">
+              <button class="btn-secondary" id="btn-trim-start">Marcar inicio</button>
+              <button class="btn-secondary" id="btn-trim-end">Marcar fin</button>
+              <button class="btn-primary" id="btn-apply-trim">Aplicar recorte</button>
+              <div class="trim-info">
+                <span id="trim-start-display">00:00</span> — <span id="trim-end-display">00:00</span>
+              </div>
+            </div>
+          </div>
+          <div class="editor-comments">
+            <h3>Comentarios</h3>
+            <div id="comments-list"></div>
+            <div class="comment-input">
+              <input type="text" id="comment-text" placeholder="Escribe un comentario en el tiempo actual…">
+              <button class="btn-primary" id="btn-add-comment">Añadir</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: AJUSTES -->
+      <section id="tab-settings" class="tab-panel">
+        <h2>Ajustes</h2>
+        <div class="settings-group">
+          <label>Idioma</label>
+          <select id="settings-language" disabled>
+            <option>Español</option>
+          </select>
+        </div>
+        <div class="settings-group">
+          <label>Carpeta de grabaciones</label>
+          <div class="path-row">
+            <input type="text" id="settings-folder" readonly>
+            <button class="btn-secondary" id="btn-change-folder">Cambiar…</button>
+            <button class="btn-secondary" id="btn-open-folder">Abrir</button>
+          </div>
+        </div>
+        <div class="settings-group">
+          <label>Transcripción</label>
+          <label class="checkbox-label">
+            <input type="checkbox" id="settings-autotranscribe" checked>
+            Generar transcripción automática al terminar la grabación
+          </label>
+        </div>
+        <div class="settings-group">
+          <label>Acerca de</label>
+          <p>TnextLoom v1.0.0 — Grabación, edición y colaboración asíncrona</p>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
