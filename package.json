@@ -1,6 +1,6 @@
 {
   "name": "tnextloom",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "TnextLoom - Grabación de pantalla, cámara y audio con edición, transcripción y comentarios",
   "main": "src/main.js",
   "scripts": {

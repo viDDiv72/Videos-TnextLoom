@@ -1121,7 +1121,28 @@ $('#btn-add-comment').addEventListener('click', () => {
 async function loadSettings() {
   const dir = await window.tnextloom.getRecordingsDir();
   $('#settings-folder').value = dir;
+  const version = await window.tnextloom.getAppVersion();
+  $('#about-text').textContent = `TnextLoom v${version} — Grabación, edición y colaboración asíncrona`;
 }
+
+// Buscar actualizaciones a mano
+$('#btn-check-updates').addEventListener('click', async () => {
+  const btn = $('#btn-check-updates');
+  const status = $('#update-status');
+  btn.disabled = true;
+  status.textContent = 'Buscando actualizaciones…';
+  const r = await window.tnextloom.checkUpdates();
+  btn.disabled = false;
+  if (r.status === 'none') {
+    status.textContent = `Ya tienes la última versión (${r.current}).`;
+  } else if (r.status === 'available') {
+    status.textContent = `Hay una versión nueva (${r.latest}). Se está descargando; te avisaremos para reiniciar.`;
+  } else if (r.status === 'dev') {
+    status.textContent = 'Las actualizaciones solo funcionan en la app instalada.';
+  } else {
+    status.textContent = `No se pudo comprobar: ${r.error}`;
+  }
+});
 
 $('#btn-open-folder').addEventListener('click', () => {
   window.tnextloom.showInFolder($('#settings-folder').value);

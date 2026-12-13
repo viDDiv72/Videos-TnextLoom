@@ -303,6 +303,24 @@ function setupAutoUpdate() {
   setInterval(check, 6 * 60 * 60 * 1000);
 }
 
+// Botón «Buscar actualizaciones» de Ajustes: comprueba ahora y descarga si hay versión nueva
+ipcMain.handle('check-updates', async () => {
+  const current = APP_VERSION;
+  if (!app.isPackaged) return { status: 'dev', current };
+  try {
+    const result = await autoUpdater.checkForUpdates();
+    const latest = result && result.updateInfo ? result.updateInfo.version : null;
+    if (!latest || latest === current) return { status: 'none', current };
+    return { status: 'available', current, latest };
+  } catch (err) {
+    return { status: 'error', current, error: err.message };
+  }
+});
+
+// Versión de la app (en desarrollo app.getVersion() devuelve la de Electron)
+const APP_VERSION = require(path.join(__dirname, '..', 'package.json')).version;
+ipcMain.handle('app-version', () => APP_VERSION);
+
 // ---------- Arranque ----------
 
 app.whenReady().then(() => {

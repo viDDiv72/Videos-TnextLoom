@@ -32,6 +32,8 @@ contextBridge.exposeInMainWorld('tnextloom', {
   bubbleStop: () => ipcRenderer.send('bubble-stop'),
   bubbleDrag: (action) => ipcRenderer.send('bubble-drag', action),
   setBubbleTest: (opts) => ipcRenderer.send('bubble-test', opts),
+  checkUpdates: () => ipcRenderer.invoke('check-updates'),
+  getAppVersion: () => ipcRenderer.invoke('app-version'),
   teleprompterCommand: (action) => ipcRenderer.send('teleprompter-command', action),
   notifyRecordingState: (paused) => ipcRenderer.send('recording-state', paused),
   onRecordingState: (cb) => {

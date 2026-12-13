@@ -131,6 +131,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Botón «Buscar actualizaciones» en Ajustes, versión 1.2.1** (Claude, 13/12/2026, pedido por el usuario). Llama a `check-updates` en `main.js`, que usa `autoUpdater.checkForUpdates()`. Si hay versión nueva, se descarga y se pregunta para reiniciar (o al terminar la grabación). En desarrollo solo muestra un aviso. La versión que se muestra sale de `package.json`. Sin commit ni release todavía; probado en desarrollo (texto y aviso), no en una instalación con versión nueva.
+
 - **Versión 1.2.0 publicada como estable** (Claude, 13/12/2026, pedido por el usuario). Incluye: teleprompter a velocidad 2 y parado al inicio, con controles para pausar y parar la grabación desde él; prueba de la burbuja desde Grabar; encuadre automático de la cara en la burbuja (MediaPipe, modelo local en `src/renderer/vendor/`, que se queda fijo una vez centrado); arrastre de la burbuja durante la grabación (probado con ratón real); borrar un elemento de la biblioteca manda a la papelera todos sus archivos relacionados (original, exportaciones y `.raw`). Los equipos con 1.1.0 o posterior lo reciben por actualización automática. El equipo con 1.0.0 necesita instalar esta versión a mano.
 - **Para otros agentes:** `vendor/` pesa unos 30 MB dentro del proyecto. No tocar ni borrar la carpeta sin revisar el encuadre automático.
 
