@@ -17,11 +17,15 @@
     }
     #toolbar button:hover { border-color: #6366f1; }
     #toolbar button.on { background: #6366f1; border-color: #6366f1; }
+    #toolbar button.rec { background: #b91c1c; border-color: #b91c1c; font-weight: 600; }
+    #toolbar button.rec:hover { background: #dc2626; }
+    #toolbar .sep { width: 1px; height: 22px; background: #374151; margin: 0 4px; }
     #info { margin-left: auto; font-size: 11px; color: #9ca3af; }
     #viewport { flex: 1; overflow: hidden; position: relative; }
     #text {
-      position: absolute; left: 0; right: 0; top: 0;
-      padding: 40vh 48px 60vh 48px;
+      position: absolute; left: 50%; top: 0; transform: translateX(-50%);
+      width: min(1100px, 92%);
+      padding: 30vh 24px 60vh 24px;
       font-size: 36px; line-height: 1.5; text-align: center; white-space: pre-wrap;
     }
     #empty { display: none; padding: 40px; color: #9ca3af; text-align: center; font-size: 16px; }
@@ -35,14 +39,17 @@
 <body>
   <div id="app">
     <div id="toolbar">
-      <button id="btn-play" class="on" title="Espacio">Pausar</button>
+      <button id="btn-play" class="on" title="Espacio">Empezar</button>
       <button id="btn-slower" title="Más lento">−</button>
-      <span id="speed-label" style="font-size:12px">Velocidad 3</span>
+      <span id="speed-label" style="font-size:12px">Velocidad 2</span>
       <button id="btn-faster" title="Más rápido">+</button>
       <button id="btn-smaller" title="Letra más pequeña">A−</button>
       <button id="btn-bigger" title="Letra más grande">A+</button>
       <button id="btn-top" title="Volver al inicio">Inicio</button>
-      <span id="info">Espacio: pausar / seguir</span>
+      <span class="sep"></span>
+      <button id="btn-rec-pause" title="Pausar o continuar la grabación">Pausar grabación</button>
+      <button id="btn-rec-stop" class="rec" title="Parar y guardar la grabación">Parar grabación</button>
+      <span id="info">Espacio: empezar / pausar el texto</span>
     </div>
     <div id="viewport">
       <div id="text"></div>
@@ -55,28 +62,35 @@
     const textEl = document.getElementById('text');
     const emptyEl = document.getElementById('empty');
     const btnPlay = document.getElementById('btn-play');
+    const btnRecPause = document.getElementById('btn-rec-pause');
     const speedLabel = document.getElementById('speed-label');
 
-    let speed = 3;          // 1 (lento) ... 10 (rápido)
+    const START_SPEED = 2;  // siempre empieza a velocidad 2
+    let speed = START_SPEED;   // 1 (lento) ... 10 (rápido)
     let fontSize = 36;
-    let playing = true;
+    let scrolling = false;     // el texto empieza parado: lo lanzas tú
     let last = performance.now();
-    let carry = 0;          // píxeles acumulados fraccionarios
+    let carry = 0;             // píxeles acumulados fraccionarios
 
     function applyFont() {
       textEl.style.fontSize = fontSize + 'px';
     }
 
-    function setPlaying(value) {
-      playing = value;
-      btnPlay.textContent = playing ? 'Pausar' : 'Seguir';
-      btnPlay.classList.toggle('on', playing);
+    function setScrolling(value) {
+      scrolling = value;
+      btnPlay.textContent = scrolling ? 'Pausar' : 'Empezar';
+      btnPlay.classList.toggle('on', scrolling);
+    }
+
+    function setSpeed(value) {
+      speed = Math.min(10, Math.max(1, value));
+      speedLabel.textContent = 'Velocidad ' + speed;
     }
 
     function step(now) {
       const dt = (now - last) / 1000;
       last = now;
-      if (playing) {
+      if (scrolling) {
         // Velocidad 1 = ~12 px/s, velocidad 10 = ~120 px/s
         carry += dt * speed * 12;
         const whole = Math.floor(carry);
@@ -88,18 +102,28 @@
       requestAnimationFrame(step);
     }
 
-    document.getElementById('btn-play').onclick = () => setPlaying(!playing);
-    document.getElementById('btn-faster').onclick = () => { speed = Math.min(10, speed + 1); speedLabel.textContent = 'Velocidad ' + speed; };
-    document.getElementById('btn-slower').onclick = () => { speed = Math.max(1, speed - 1); speedLabel.textContent = 'Velocidad ' + speed; };
+    btnPlay.onclick = () => setScrolling(!scrolling);
+    document.getElementById('btn-faster').onclick = () => setSpeed(speed + 1);
+    document.getElementById('btn-slower').onclick = () => setSpeed(speed - 1);
     document.getElementById('btn-bigger').onclick = () => { fontSize = Math.min(96, fontSize + 4); applyFont(); };
     document.getElementById('btn-smaller').onclick = () => { fontSize = Math.max(16, fontSize - 4); applyFont(); };
     document.getElementById('btn-top').onclick = () => { viewport.scrollTop = 0; carry = 0; };
 
-    // Barra espaciadora para pausar o seguir
+    // Controles de la grabación: se envían a la ventana principal
+    btnRecPause.onclick = () => window.tnextloom.teleprompterCommand('pause');
+    document.getElementById('btn-rec-stop').onclick = () => window.tnextloom.teleprompterCommand('stop');
+
+    // La ventana principal avisa si la grabación está en pausa
+    window.tnextloom.onRecordingState((paused) => {
+      btnRecPause.textContent = paused ? 'Continuar grabación' : 'Pausar grabación';
+      btnRecPause.classList.toggle('on', paused);
+    });
+
+    // Barra espaciadora para empezar o pausar el texto
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Space') {
         e.preventDefault();
-        setPlaying(!playing);
+        setScrolling(!scrolling);
       }
     });
 
@@ -114,6 +138,8 @@
       applyFont();
     }
 
+    setSpeed(START_SPEED);
+    setScrolling(false);
     loadScript();
     requestAnimationFrame(step);
   </script>

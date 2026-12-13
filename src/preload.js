@@ -14,6 +14,11 @@ contextBridge.exposeInMainWorld('tnextloom', {
     ipcRenderer.on('export-progress', listener);
     return () => ipcRenderer.removeListener('export-progress', listener);
   },
+  onShortcut: (cb) => {
+    const listener = (_e, action) => cb(action);
+    ipcRenderer.on('shortcut', listener);
+    return () => ipcRenderer.removeListener('shortcut', listener);
+  },
   getTeleprompterScript: () => ipcRenderer.invoke('get-teleprompter-script'),
   showInFolder: (p) => ipcRenderer.invoke('show-in-folder', p),
   selectDirectory: () => ipcRenderer.invoke('select-directory'),
@@ -22,5 +27,16 @@ contextBridge.exposeInMainWorld('tnextloom', {
   readFileJson: (fp) => ipcRenderer.invoke('read-json', fp),
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
   recordingStarted: (opts) => ipcRenderer.send('recording-started', opts),
-  recordingStopped: () => ipcRenderer.send('recording-stopped')
+  recordingStopped: () => ipcRenderer.send('recording-stopped'),
+  minimizeMain: () => ipcRenderer.send('minimize-main'),
+  bubbleStop: () => ipcRenderer.send('bubble-stop'),
+  bubbleDrag: (action) => ipcRenderer.send('bubble-drag', action),
+  setBubbleTest: (opts) => ipcRenderer.send('bubble-test', opts),
+  teleprompterCommand: (action) => ipcRenderer.send('teleprompter-command', action),
+  notifyRecordingState: (paused) => ipcRenderer.send('recording-state', paused),
+  onRecordingState: (cb) => {
+    const listener = (_e, paused) => cb(paused);
+    ipcRenderer.on('rec-state', listener);
+    return () => ipcRenderer.removeListener('rec-state', listener);
+  }
 });

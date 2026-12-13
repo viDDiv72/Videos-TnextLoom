@@ -1,6 +1,8 @@
 // TnextLoom - Aplicación de grabación, edición y colaboración
 
 const TP_KEY = 'tnl-teleprompter-text';
+// Altura de la franja del teleprompter en píxeles lógicos. Debe ser igual que en main.js
+const TELEPROMPTER_STRIP_DIP = 220;
 
 const state = {
   mode: 'screen-camera',
@@ -25,7 +27,8 @@ const state = {
   trimEnd: null,
   comments: [],
   devices: { cameras: [], mics: [] },
-  fixAttempted: false
+  fixAttempted: false,
+  compositor: null
 };
 
 // Estado del editor (herramienta activa, dibujo en curso, efecto seleccionado)
@@ -200,6 +203,26 @@ const tpInput = $('#teleprompter-text');
 tpInput.value = localStorage.getItem(TP_KEY) || '';
 tpInput.addEventListener('input', () => localStorage.setItem(TP_KEY, tpInput.value));
 
+// ---------- Prueba de burbuja ----------
+let bubbleTestOn = false;
+
+function setBubbleTestUI(on) {
+  bubbleTestOn = on;
+  const btn = $('#btn-bubble-test');
+  btn.textContent = on ? 'Cerrar prueba' : 'Probar burbuja';
+  btn.classList.toggle('on', on);
+}
+
+$('#btn-bubble-test').addEventListener('click', () => {
+  const on = !bubbleTestOn;
+  setBubbleTestUI(on);
+  window.tnextloom.setBubbleTest({
+    on,
+    cameraId: $('#camera-select').value,
+    displayId: state.sourceDisplayId
+  });
+});
+
 // ---------- Recording ----------
 async function startRecording() {
   try {
@@ -207,6 +230,9 @@ async function startRecording() {
     const wantCamera = state.mode === 'camera';
     const showBubble = state.mode === 'screen-camera' && $('#bubble-cam').checked;
     const useTeleprompter = $('#teleprompter-enable').checked;
+
+    // Al grabar se cierra la prueba de burbuja
+    setBubbleTestUI(false);
 
     state.chunks = [];
 
@@ -255,10 +281,19 @@ async function startRecording() {
       await runCountdown();
     }
 
+    // La ventana de TnextLoom se minimiza para que no salga en el vídeo
+    window.tnextloom.minimizeMain();
+
     // El grabador empieza después de la cuenta atrás
     state.combinedStream = new MediaStream();
-    const videoSource = state.screenStream || state.cameraStream;
-    videoSource.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
+    if (state.screenStream && useTeleprompter) {
+      // Se quita la franja del teleprompter de la grabación
+      state.compositor = await startCompositor(state.screenStream, state.sourceDisplayId, TELEPROMPTER_STRIP_DIP);
+      state.compositor.stream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
+    } else {
+      const videoSource = state.screenStream || state.cameraStream;
+      videoSource.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
+    }
     state.micStream.getAudioTracks().forEach(t => state.combinedStream.addTrack(t));
 
     const mimeTypes = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
@@ -290,6 +325,44 @@ async function startRecording() {
     cleanupStreams();
     refreshCameraPreview();
   }
+}
+
+// Copia la pantalla en un lienzo y deja fuera la franja de abajo, donde está el teleprompter
+async function startCompositor(screenStream, displayId, stripDip) {
+  const video = document.createElement('video');
+  video.muted = true;
+  video.playsInline = true;
+  video.srcObject = screenStream;
+  video.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px';
+  document.body.appendChild(video);
+  await video.play();
+  if (!video.videoWidth) {
+    await new Promise(resolve => { video.onloadedmetadata = resolve; });
+  }
+
+  const displays = await window.tnextloom.getDisplays();
+  const display = displays.find(d => String(d.id) === String(displayId)) || displays[0];
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const crop = Math.round(stripDip * vh / display.bounds.height);
+  const outH = vh - crop;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = vw;
+  canvas.height = outH;
+  const ctx = canvas.getContext('2d');
+  const draw = () => ctx.drawImage(video, 0, 0, vw, outH, 0, 0, vw, outH);
+  draw();
+  const timer = setInterval(draw, 1000 / 30);
+
+  return {
+    stream: canvas.captureStream(30),
+    stop: () => {
+      clearInterval(timer);
+      video.srcObject = null;
+      video.remove();
+    }
+  };
 }
 
 function runCountdown() {
@@ -341,6 +414,7 @@ function pauseRecording() {
   state.isPaused = true;
   state.pauseStart = Date.now();
   $('#btn-pause-recording').textContent = 'Reanudar';
+  window.tnextloom.notifyRecordingState(true);
 }
 
 function resumeRecording() {
@@ -350,6 +424,7 @@ function resumeRecording() {
   state.pausedTime += Date.now() - state.pauseStart;
   state.pauseStart = null;
   $('#btn-pause-recording').textContent = 'Pausar';
+  window.tnextloom.notifyRecordingState(false);
 }
 
 function cancelRecording() {
@@ -359,6 +434,10 @@ function cancelRecording() {
 }
 
 function cleanupStreams() {
+  if (state.compositor) {
+    state.compositor.stop();
+    state.compositor = null;
+  }
   [state.screenStream, state.cameraStream, state.micStream, state.combinedStream].forEach(s => {
     if (s) s.getTracks().forEach(t => t.stop());
   });
@@ -391,10 +470,6 @@ async function onRecordingStopped() {
   });
 
   if (result.success) {
-    if ($('#settings-autotranscribe')?.checked) {
-      // Placeholder: la transcripción real aún no está implementada
-      console.log('Transcripción automática activada (pendiente de implementar)');
-    }
     loadLibrary();
     showTab('library');
   } else {
@@ -409,6 +484,17 @@ $('#btn-pause-recording').addEventListener('click', () => {
   else pauseRecording();
 });
 $('#btn-cancel-recording').addEventListener('click', cancelRecording);
+
+// Atajos y botón de la burbuja (funcionan aunque la ventana esté minimizada)
+window.tnextloom.onShortcut((action) => {
+  if (!state.isRecording) return;
+  if (action === 'stop') {
+    stopRecording();
+  } else if (action === 'pause') {
+    if (state.isPaused) resumeRecording();
+    else pauseRecording();
+  }
+});
 
 // ---------- Library ----------
 async function loadLibrary() {
@@ -461,7 +547,7 @@ async function loadLibrary() {
     btnDelete.className = 'danger';
     btnDelete.onclick = async (e) => {
       e.stopPropagation();
-      if (confirm(`¿Eliminar "${rec.name}"? Se moverá a la papelera.`)) {
+      if (confirm(`¿Eliminar "${rec.name}"? Se moverán a la papelera el vídeo original y todas sus exportaciones editadas.`)) {
         await window.tnextloom.deleteRecording(rec.path);
         loadLibrary();
       }

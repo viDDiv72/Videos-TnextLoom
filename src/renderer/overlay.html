@@ -11,46 +11,95 @@
       width: 100%;
       height: 100%;
     }
-    /* Toda la burbuja es una zona de arrastre: se mueve con el ratón */
     #bubble {
+      position: relative;
       width: 100%;
       height: 100%;
-      border-radius: 50%;
-      border: 4px solid #6366f1;
-      overflow: hidden;
-      box-shadow: 0 4px 20px rgba(0,0,0,0.4);
-      -webkit-app-region: drag;
       cursor: move;
-      background: #000;
     }
-    #bubble video {
+    /* La cámara se dibuja en un lienzo recortado en círculo (el vídeo HTML no se recorta bien) */
+    #bubble-canvas {
       width: 100%;
       height: 100%;
-      object-fit: cover;
-      transform: scaleX(-1);
+      display: block;
+    }
+    #bubble-video {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      opacity: 0;
       pointer-events: none;
     }
-    #no-cam {
-      width: 100%;
-      height: 100%;
-      display: none;
+    #stop-btn {
+      position: absolute;
+      left: 50%;
+      bottom: 14px;
+      transform: translateX(-50%);
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      border: none;
+      background: #ef4444;
+      cursor: pointer;
+      display: flex;
       align-items: center;
       justify-content: center;
-      color: #9ca3af;
-      font: 12px 'Segoe UI', system-ui, sans-serif;
-      text-align: center;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    #bubble:hover #stop-btn { opacity: 1; }
+    #stop-btn span {
+      width: 14px;
+      height: 14px;
+      background: #fff;
+      border-radius: 3px;
     }
   </style>
 </head>
 <body>
   <div id="bubble">
-    <video id="bubble-cam" autoplay muted playsinline></video>
-    <div id="no-cam">Sin cámara</div>
+    <canvas id="bubble-canvas"></canvas>
+    <video id="bubble-video" autoplay muted playsinline></video>
+    <button id="stop-btn" title="Detener grabación"><span></span></button>
   </div>
+  <script src="vendor/mediapipe/vision_bundle.js"></script>
   <script>
     const params = new URLSearchParams(window.location.search);
     const cameraId = params.get('cam');
-    const video = document.getElementById('bubble-cam');
+    const video = document.getElementById('bubble-video');
+    const canvas = document.getElementById('bubble-canvas');
+    const ctx = canvas.getContext('2d');
+    const dpr = window.devicePixelRatio || 1;
+    const size = Math.round(window.innerWidth * dpr);
+    canvas.width = size;
+    canvas.height = size;
+
+    // Encuadre automático: la cara detectada queda centrada y con el tamaño adecuado
+    const FACE_HOLD_MS = 1500;   // sin cara durante este tiempo, vuelve al encuadre completo
+    const DETECT_EVERY_MS = 100; // detección ~10 veces por segundo
+    let detector = null;
+    let lastDetect = 0;
+    let lastFaceAt = -Infinity;
+    let faceTarget = null;       // último encuadre calculado a partir de la cara
+    let view = null;             // encuadre actual, suavizado hacia el objetivo
+    let locked = false;          // true cuando la cara ya está centrada: el encuadre queda fijo
+    let outSince = null;         // desde cuándo la cara está fuera de la zona centrada
+    const DEAD_ZONE = 0.25;      // fracción del recorte que la cara puede desplazarse sin mover el encuadre
+    const OUT_MS = 1000;         // tiempo fuera de la zona antes de volver a centrar
+
+    async function loadDetector() {
+      try {
+        const resolver = await Vision.FilesetResolver.forVisionTasks('vendor/mediapipe/wasm');
+        detector = await Vision.FaceDetector.createFromOptions(resolver, {
+          baseOptions: { modelAssetPath: 'vendor/face/blaze_face_short_range.tflite' },
+          runningMode: 'VIDEO',
+          minDetectionConfidence: 0.5
+        });
+      } catch (err) {
+        // Sin detector se muestra la cámara completa
+        detector = null;
+      }
+    }
 
     const constraints = {
       video: cameraId ? { deviceId: { exact: cameraId } } : true,
@@ -58,8 +107,137 @@
     };
 
     navigator.mediaDevices.getUserMedia(constraints)
-      .then(stream => { video.srcObject = stream; })
-      .catch(() => { document.getElementById('no-cam').style.display = 'flex'; video.style.display = 'none'; });
+      .then(stream => { video.srcObject = stream; return video.play(); })
+      .catch(() => {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, size, size);
+      });
+
+    loadDetector();
+
+    // Busca la cara más grande en el fotograma actual
+    function detectFace(now) {
+      if (!detector || video.readyState < 2) return;
+      if (now - lastDetect < DETECT_EVERY_MS) return;
+      lastDetect = now;
+      const result = detector.detectForVideo(video, now);
+      if (!result.detections || result.detections.length === 0) return;
+      let best = result.detections[0].boundingBox;
+      for (const d of result.detections) {
+        const b = d.boundingBox;
+        if (b.width * b.height > best.width * best.height) best = b;
+      }
+      lastFaceAt = now;
+      faceTarget = faceView(best);
+    }
+
+    // Encuadre para una cara: centrada, con margen para ver cabeza y hombros
+    function faceView(box) {
+      const full = Math.min(video.videoWidth, video.videoHeight);
+      return {
+        cx: box.originX + box.width / 2,
+        cy: box.originY + box.height / 2,
+        side: Math.min(full, Math.max(box.width, box.height) * 2.2)
+      };
+    }
+
+    // Encuadre completo: la cámara entera, centrada
+    function fullView() {
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      return { cx: vw / 2, cy: vh / 2, side: Math.min(vw, vh) };
+    }
+
+    // Acerca el encuadre actual al objetivo poco a poco, para que no tiemble
+    function smoothView(target) {
+      const k = 0.12;
+      view.cx += (target.cx - view.cx) * k;
+      view.cy += (target.cy - view.cy) * k;
+      view.side += (target.side - view.side) * k;
+    }
+
+    // ¿La cara sigue dentro de la zona centrada del encuadre actual?
+    function faceInsideZone(target) {
+      return Math.abs(target.cx - view.cx) < DEAD_ZONE * view.side &&
+             Math.abs(target.cy - view.cy) < DEAD_ZONE * view.side &&
+             target.side > view.side * 0.6 && target.side < view.side * 1.6;
+    }
+
+    // Encuadre: se centra una vez en la cara y se queda fijo.
+    // Solo vuelve a moverse si la cara se aleja del centro durante un rato.
+    function updateView(now) {
+      if (!view) view = fullView();
+      const hasFace = faceTarget && now - lastFaceAt < FACE_HOLD_MS;
+      if (!hasFace) { outSince = null; return; }
+
+      if (!locked) {
+        smoothView(faceTarget);
+        const close = Math.abs(faceTarget.cx - view.cx) < 0.02 * view.side &&
+                      Math.abs(faceTarget.cy - view.cy) < 0.02 * view.side &&
+                      Math.abs(faceTarget.side - view.side) < 0.03 * view.side;
+        if (close) locked = true;
+        return;
+      }
+
+      if (faceInsideZone(faceTarget)) { outSince = null; return; }
+      if (outSince === null) outSince = now;
+      if (now - outSince > OUT_MS) {
+        locked = false;
+        outSince = null;
+      }
+    }
+
+    function draw(now) {
+      const S = size;
+      ctx.clearRect(0, 0, S, S);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(S / 2, S / 2, S / 2 - 4 * dpr, 0, Math.PI * 2);
+      ctx.closePath();
+      ctx.clip();
+      if (video.readyState >= 2) {
+        detectFace(now);
+        updateView(now);
+
+        const vw = video.videoWidth;
+        const vh = video.videoHeight;
+        const side = Math.min(view.side, vw, vh);
+        const sx = Math.min(Math.max(view.cx - side / 2, 0), vw - side);
+        const sy = Math.min(Math.max(view.cy - side / 2, 0), vh - side);
+        // Espejo, como en la vista previa
+        ctx.translate(S, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(video, sx, sy, side, side, 0, 0, S, S);
+      } else {
+        ctx.fillStyle = '#111827';
+        ctx.fillRect(0, 0, S, S);
+      }
+      ctx.restore();
+
+      // Borde de color
+      ctx.beginPath();
+      ctx.arc(S / 2, S / 2, S / 2 - 2 * dpr, 0, Math.PI * 2);
+      ctx.lineWidth = 4 * dpr;
+      ctx.strokeStyle = '#6366f1';
+      ctx.stroke();
+
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+
+    // Arrastre: se mueve con el ratón desde cualquier punto de la burbuja
+    const bubble = document.getElementById('bubble');
+    const stopBtn = document.getElementById('stop-btn');
+    bubble.addEventListener('mousedown', (e) => {
+      if (e.target === stopBtn || stopBtn.contains(e.target)) return;
+      window.tnextloom.bubbleDrag('start');
+    });
+    document.addEventListener('mouseup', () => window.tnextloom.bubbleDrag('stop'));
+
+    stopBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      window.tnextloom.bubbleStop();
+    });
   </script>
 </body>
 </html>

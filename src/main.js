@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, screen, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -12,6 +12,11 @@ if (app.isPackaged) {
   ffmpegPath = ffmpegPath.replace('app.asar', 'app.asar.unpacked');
 }
 
+// Tamaños compartidos. TELEPROMPTER_STRIP_DIP debe ser igual en app.js (se recorta de la grabación).
+const TELEPROMPTER_STRIP_DIP = 220;
+const BUBBLE_SIZE = 180;
+const BUBBLE_MARGIN = 40;
+
 let mainWindow = null;
 let bubbleWindow = null;
 let teleprompterWindow = null;
@@ -19,6 +24,10 @@ let teleprompterWindow = null;
 // Posición de la burbuja recordada entre grabaciones (relativa a la pantalla)
 let bubbleOffset = null;
 let bubbleDisplayId = null;
+let dragTimer = null;
+
+// Si el teleprompter está activo, la burbuja no puede bajar a su franja
+let teleprompterOn = false;
 
 // Texto del teleprompter para la ventana que lo pide
 let teleprompterScript = '';
@@ -41,7 +50,9 @@ function createMainWindow() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
-      preload: path.join(__dirname, 'preload.js')
+      preload: path.join(__dirname, 'preload.js'),
+      // Mientras se graba la ventana está minimizada: que siga funcionando
+      backgroundThrottling: false
     },
     title: 'TnextLoom',
     backgroundColor: '#1a1a2e'
@@ -51,11 +62,21 @@ function createMainWindow() {
   mainWindow.setMenuBarVisibility(false);
 }
 
+function sendShortcut(action) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('shortcut', action);
+  }
+}
+
 // ---------- Pantallas ----------
 
 function findDisplay(displayId) {
   const displays = screen.getAllDisplays();
   return displays.find(d => String(d.id) === String(displayId)) || screen.getPrimaryDisplay();
+}
+
+function clamp(v, min, max) {
+  return Math.min(max, Math.max(min, v));
 }
 
 // ---------- Burbuja de cámara ----------
@@ -70,6 +91,8 @@ function saveBubblePosition() {
 }
 
 function closeBubble() {
+  clearInterval(dragTimer);
+  dragTimer = null;
   saveBubblePosition();
   if (bubbleWindow && !bubbleWindow.isDestroyed()) bubbleWindow.close();
   bubbleWindow = null;
@@ -78,24 +101,30 @@ function closeBubble() {
 function createBubbleWindow({ displayId, cameraId }) {
   closeBubble();
 
-  const size = 180;
-  const margin = 40;
   const display = findDisplay(displayId);
   bubbleDisplayId = String(display.id);
+
+  const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
+  const minX = display.bounds.x;
+  const maxX = display.bounds.x + display.bounds.width - BUBBLE_SIZE;
+  const minY = display.bounds.y;
+  const maxY = display.bounds.y + display.bounds.height - reserve - BUBBLE_SIZE;
 
   let x, y;
   if (bubbleOffset) {
     x = display.bounds.x + bubbleOffset.x;
     y = display.bounds.y + bubbleOffset.y;
   } else {
-    x = display.bounds.x + display.bounds.width - size - margin;
-    y = display.bounds.y + display.bounds.height - size - margin;
+    x = maxX - BUBBLE_MARGIN;
+    y = maxY - BUBBLE_MARGIN;
   }
+  x = clamp(x, minX, maxX);
+  y = clamp(y, minY, maxY);
 
   bubbleWindow = new BrowserWindow({
     x, y,
-    width: size,
-    height: size,
+    width: BUBBLE_SIZE,
+    height: BUBBLE_SIZE,
     frame: false,
     transparent: true,
     hasShadow: false,
@@ -120,30 +149,62 @@ function createBubbleWindow({ displayId, cameraId }) {
   });
 }
 
+// Arrastre manual: la ventana sigue al cursor mientras el botón está pulsado
+function startBubbleDrag() {
+  if (!bubbleWindow || bubbleWindow.isDestroyed()) return;
+  clearInterval(dragTimer);
+  const cursor = screen.getCursorScreenPoint();
+  const b = bubbleWindow.getBounds();
+  const offX = cursor.x - b.x;
+  const offY = cursor.y - b.y;
+
+  dragTimer = setInterval(() => {
+    if (!bubbleWindow || bubbleWindow.isDestroyed()) {
+      clearInterval(dragTimer);
+      dragTimer = null;
+      return;
+    }
+    const c = screen.getCursorScreenPoint();
+    const d = findDisplay(bubbleDisplayId);
+    const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
+    const x = clamp(c.x - offX, d.bounds.x, d.bounds.x + d.bounds.width - BUBBLE_SIZE);
+    const y = clamp(c.y - offY, d.bounds.y, d.bounds.y + d.bounds.height - reserve - BUBBLE_SIZE);
+    bubbleWindow.setPosition(Math.round(x), Math.round(y));
+  }, 16);
+}
+
+function stopBubbleDrag() {
+  clearInterval(dragTimer);
+  dragTimer = null;
+  saveBubblePosition();
+}
+
 // ---------- Teleprompter ----------
-// Ventana normal (con marco, se puede mover y cambiar de tamaño), siempre
-// encima y oculta a la captura de pantalla.
+// Franja fija en la parte de abajo de la pantalla que se graba. La grabación
+// recorta esa franja, así que el teleprompter se ve pero no sale en el vídeo.
 
 function closeTeleprompter() {
   if (teleprompterWindow && !teleprompterWindow.isDestroyed()) teleprompterWindow.close();
   teleprompterWindow = null;
 }
 
-function createTeleprompterWindow() {
+function createTeleprompterWindow(displayId) {
   closeTeleprompter();
 
-  const display = screen.getPrimaryDisplay();
-  const width = 760;
-  const height = 380;
+  const display = findDisplay(displayId);
+  const height = TELEPROMPTER_STRIP_DIP;
 
   teleprompterWindow = new BrowserWindow({
-    x: display.bounds.x + Math.round((display.bounds.width - width) / 2),
-    y: display.bounds.y + 20,
-    width,
+    x: display.bounds.x,
+    y: display.bounds.y + display.bounds.height - height,
+    width: display.bounds.width,
     height,
-    minWidth: 420,
-    minHeight: 220,
-    title: 'Teleprompter',
+    frame: false,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    skipTaskbar: true,
     backgroundColor: '#000000',
     alwaysOnTop: true,
     webPreferences: {
@@ -154,7 +215,6 @@ function createTeleprompterWindow() {
   });
 
   teleprompterWindow.setAlwaysOnTop(true, 'screen-saver');
-  teleprompterWindow.setContentProtection(true); // no sale en la grabación
   teleprompterWindow.setMenuBarVisibility(false);
   teleprompterWindow.on('closed', () => { teleprompterWindow = null; });
   teleprompterWindow.loadFile(path.join(__dirname, 'renderer', 'teleprompter.html'));
@@ -203,8 +263,6 @@ function uniquePath(dir, baseName, ext) {
   return candidate;
 }
 
-// ---------- Arranque ----------
-
 // ---------- Actualizaciones automáticas (GitHub Releases) ----------
 
 async function askToRestart(info) {
@@ -245,6 +303,8 @@ function setupAutoUpdate() {
   setInterval(check, 6 * 60 * 60 * 1000);
 }
 
+// ---------- Arranque ----------
+
 app.whenReady().then(() => {
   createMainWindow();
   setupAutoUpdate();
@@ -254,6 +314,10 @@ app.whenReady().then(() => {
       createMainWindow();
     }
   });
+});
+
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
 });
 
 app.on('window-all-closed', () => {
@@ -311,8 +375,18 @@ ipcMain.handle('list-recordings', () => {
 
 ipcMain.handle('delete-recording', async (e, filePath) => {
   try {
-    await shell.trashItem(filePath);
-    return { success: true };
+    // Se borra el archivo, su original y todas sus exportaciones editadas
+    const dir = path.dirname(filePath);
+    const base = path.basename(filePath);
+    const root = base.replace(/-editado( \(\d+\))?\.mp4$/, '').replace(/\.(webm|mp4)$/, '');
+    const related = new RegExp('^' + root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.(webm|mp4)(\\.raw)?|-editado( \\(\\d+\\))?\\.mp4)$');
+    const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => related.test(f)) : [];
+    if (!names.includes(base)) names.push(base);
+    for (const name of names) {
+      const full = path.join(dir, name);
+      if (fs.existsSync(full)) await shell.trashItem(full);
+    }
+    return { success: true, removed: names };
   } catch (err) {
     return { success: false, error: err.message };
   }
@@ -449,23 +523,68 @@ ipcMain.handle('open-external', (e, url) => {
 
 ipcMain.on('recording-started', (e, opts = {}) => {
   recordingActive = true;
-  // La ventana de TnextLoom no sale en la grabación
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setContentProtection(true);
+  teleprompterOn = !!opts.teleprompter;
+  closeBubble(); // cierra la prueba de burbuja si estaba abierta
 
+  if (teleprompterOn) {
+    teleprompterScript = opts.teleprompterText || '';
+    createTeleprompterWindow(opts.displayId);
+  }
   if (opts.showBubble) {
     createBubbleWindow({ displayId: opts.displayId, cameraId: opts.cameraId });
   }
-  if (opts.teleprompter) {
-    teleprompterScript = opts.teleprompterText || '';
-    createTeleprompterWindow();
+
+  // Control de la grabación cuando la ventana de TnextLoom está minimizada
+  globalShortcut.unregisterAll();
+  globalShortcut.register('CommandOrControl+Shift+S', () => sendShortcut('stop'));
+  globalShortcut.register('CommandOrControl+Shift+P', () => sendShortcut('pause'));
+});
+
+// La ventana de TnextLoom se minimiza para que no salga en la grabación
+ipcMain.on('minimize-main', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.minimize();
+});
+
+ipcMain.on('bubble-stop', () => sendShortcut('stop'));
+
+// Prueba de la burbuja (sin grabar), para ver y ajustar la cámara
+ipcMain.on('bubble-test', (e, { on, cameraId, displayId }) => {
+  if (on) {
+    createBubbleWindow({ displayId, cameraId });
+  } else {
+    closeBubble();
   }
+});
+
+// Botones del teleprompter: pausar y parar la grabación
+ipcMain.on('teleprompter-command', (e, action) => {
+  if (action === 'pause' || action === 'stop') sendShortcut(action);
+});
+
+// La ventana principal avisa si la grabación está en pausa, y se lo mostramos al teleprompter
+ipcMain.on('recording-state', (e, paused) => {
+  if (teleprompterWindow && !teleprompterWindow.isDestroyed()) {
+    teleprompterWindow.webContents.send('rec-state', !!paused);
+  }
+});
+ipcMain.on('bubble-drag', (e, action) => {
+  if (action === 'start') startBubbleDrag();
+  else stopBubbleDrag();
 });
 
 ipcMain.on('recording-stopped', () => {
   recordingActive = false;
+  teleprompterOn = false;
+  globalShortcut.unregisterAll();
   closeBubble();
   closeTeleprompter();
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setContentProtection(false);
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  }
+
   if (pendingUpdate) {
     const info = pendingUpdate;
     pendingUpdate = null;

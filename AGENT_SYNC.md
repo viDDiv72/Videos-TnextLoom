@@ -86,7 +86,7 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 
 *(Anota aquí antes de empezar: agente, fecha, archivos y qué haces.)*
 
-- **Sin trabajo en curso.** Lo de la sección 7 (grabación y editor) está escrito pero **sin commit** y **pendiente de prueba manual** con grabación real: la captura oculta (`setContentProtection`) y la burbuja sobre la pantalla no se han podido probar aquí.
+- **Sin trabajo en curso.** Los cambios de la sección 7 están en el repositorio, pero la grabación con ventana minimizada, franja del teleprompter y burbuja arrastrable **no se ha probado** con una grabación real.
 
 ---
 
@@ -95,7 +95,7 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 Huecos del código actual. **Ninguno está aprobado todavía:** pregunta antes de tocarlos.
 
 1. **Recorte y efectos:** resuelto en la sección 7 (exportar con FFmpeg). Pendiente: los comentarios no se desplazan si se recorta el inicio del vídeo, y los efectos no se pueden editar una vez creados (solo cambiar tiempos o borrar).
-2. **Transcripción automática (no implementado):** el ajuste `settings-autotranscribe` solo escribe un `console.log`.
+2. **Transcripción:** eliminada por decisión del usuario (no se quiere).
 3. **Cambiar carpeta de grabaciones (incompleto):** el botón solo cambia el campo de texto. Hace falta guardar la ruta y usarla al arrancar (`recordingsDir` en `main.js` se fija al iniciar).
 4. **Idioma (incompleto):** el selector `settings-language` está deshabilitado. Solo hay español.
 5. **Icono de macOS:** falta `assets/icon.icns`, así que `npm run build:mac` fallará.
@@ -130,6 +130,15 @@ npm run build:win  # instalador NSIS en dist/
 ---
 
 ## 7. Historial (lo último arriba)
+
+- **Versión 1.2.0 publicada como estable** (Claude, 13/12/2026, pedido por el usuario). Incluye: teleprompter a velocidad 2 y parado al inicio, con controles para pausar y parar la grabación desde él; prueba de la burbuja desde Grabar; encuadre automático de la cara en la burbuja (MediaPipe, modelo local en `src/renderer/vendor/`, que se queda fijo una vez centrado); arrastre de la burbuja durante la grabación (probado con ratón real); borrar un elemento de la biblioteca manda a la papelera todos sus archivos relacionados (original, exportaciones y `.raw`). Los equipos con 1.1.0 o posterior lo reciben por actualización automática. El equipo con 1.0.0 necesita instalar esta versión a mano.
+- **Para otros agentes:** `vendor/` pesa unos 30 MB dentro del proyecto. No tocar ni borrar la carpeta sin revisar el encuadre automático.
+
+- **Encuadre automático de la burbuja** (Claude, 13/12/2026, aprobado por el usuario). La burbuja detecta la cara con MediaPipe Face Detector (modelo `blaze_face_short_range`, local en `src/renderer/vendor/`, sin conexión) y recorta centrado en ella, con suavizado; sin cara durante 1,5 s vuelve al encuadre completo. Se quitaron los deslizadores de zoom y centrado, el IPC `set-bubble-frame` y `bubble-frame`. Dependencia nueva: `@mediapipe/tasks-vision`. Los archivos de `vendor/` pesan unos 30 MB en el proyecto. Probado: el detector carga en la burbuja; no se ha podido probar con cámara porque la app abierta la tenía ocupada. Sin commit.
+
+- **Teleprompter y control de la grabación** (Claude, 13/12/2026, aprobado por el usuario). El teleprompter arranca siempre parado a velocidad 2, con botón «Empezar» (o la barra espaciadora). Desde él se puede pausar/continuar y parar la grabación (`teleprompter-command` en `main.js`, que reenvía a los atajos; `rec-state` avisa al teleprompter del estado). Prueba de burbuja desde la pestaña Grabar (`bubble-test`), con deslizadores de zoom y de centrado izquierda/derecha y arriba/abajo (`set-bubble-frame`, `bubble-frame`). El encuadre se guarda en `localStorage` (clave `tnl-bubble-frame`) y se pasa a la burbuja por la URL. Se corrigió que la cámara de la burbuja no se reproducía (faltaba `play()`). Centrado automático de la cara: no implementado (requiere un modelo de detección de caras). Archivos: `src/main.js`, `src/preload.js`, `src/renderer/app.js`, `src/renderer/index.html`, `src/renderer/overlay.html`, `src/renderer/teleprompter.html`, `src/renderer/styles.css`. Sin commit. Probado con un script de prueba automática (no fuera del proyecto): velocidad 2, arranque, pausa/continuar y parada desde el teleprompter, y prueba de burbuja. No probado: arrastre con ratón y el atajo Ctrl+Shift+S.
+
+- **Grabación corregida y sin transcripción** (Claude, 13/12/2026, aprobado por el usuario). La protección de captura de Electron dejaba rectángulos negros en el vídeo, así que se quitó. Ahora: la ventana de TnextLoom se minimiza al empezar (atajos Ctrl+Shift+S parar y Ctrl+Shift+P pausar, y un botón de parar en la burbuja); el teleprompter va en una franja de 220 px abajo de la pantalla y la grabación recorta esa franja (lo hace `startCompositor` en `app.js`, con la misma altura que `TELEPROMPTER_STRIP_DIP` en `main.js`); la burbuja se dibuja en círculo en un lienzo y se arrastra desde `main.js` (`bubble-drag`); la burbuja no baja a la franja. Se quitó el ajuste de transcripción. Archivos: `src/main.js`, `src/preload.js`, `src/renderer/app.js`, `src/renderer/index.html`, `src/renderer/overlay.html`, `src/renderer/teleprompter.html`. Sin commit. Pendiente de prueba real.
 
 - **Actualización automática y versión 1.1.0** (Claude, 13/12/2026, pedido por el usuario). `electron-updater` busca actualizaciones en GitHub Releases al arrancar (solo en la app instalada) y cada 6 h. Si hay una nueva, la descarga y pregunta si reiniciar; si hay una grabación en curso, pregunta al terminar. El instalador se llama `TnextLoom-Setup-<versión>.exe` (sin espacios, para que GitHub no lo renombre). Para publicar: `npx electron-builder --win --publish never`, y subir a una release estable `.exe`, `.exe.blockmap` y `latest.yml`. Las versiones anteriores a 1.1.0 no tienen este sistema y hay que instalar la 1.1.0 a mano una vez.
 
