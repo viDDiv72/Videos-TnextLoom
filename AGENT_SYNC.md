@@ -131,6 +131,11 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Ajustes y fuentes** (Claude, 13/12/2026). Sin commit ni release todavía.
+  - Quitado el selector de idioma de Ajustes. Se mantienen la carpeta de grabaciones y «Acerca de» con «Buscar actualizaciones».
+  - Las ventanas se listan una vez por nombre, y sin el contador «(1)» que pone WhatsApp en el título.
+  - La burbuja de la prueba calcula el encuadre de la cara (`overlay.html`) y lo envía (`bubble-view`, vía `main.js`) a la ventana principal. La grabación de ventanas (`startWindowCompositor`) usa ese mismo recorte, así el vídeo sale igual que la prueba. Probado con WhatsApp: la cara sale centrada.
+  - Pendiente: la vista previa de la fuente muestra la cámara sin recortar; el encuadre solo existe mientras la burbuja está abierta (prueba o grabación).
 - **Ventana como fuente: se graba solo esa ventana** (Claude, 13/12/2026, pedido por el usuario). Sin commit ni release todavía.
   - Vista previa y grabación con una ventana muestran solo esa ventana (`getUserMedia` con el id de la ventana). La burbuja se dibuja encima en `startWindowCompositor` (`app.js`), con la cámara; si la burbuja cae fuera de la ventana se mete en su borde.
   - `stage-layout` (`main.js`) da el tamaño de la ventana en puntos y la posición de la burbuja dentro. Si Windows no da la posición de la ventana (`window-display`), `getStageLayout` supone que ocupa la pantalla.

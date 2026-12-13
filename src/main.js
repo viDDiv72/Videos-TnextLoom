@@ -374,13 +374,17 @@ ipcMain.handle('get-sources', async () => {
     types: ['screen', 'window'],
     thumbnailSize: { width: 320, height: 200 }
   });
-  return sources.map(s => ({
-    id: s.id,
-    name: s.name,
-    type: s.id.startsWith('screen:') ? 'screen' : 'window',
-    displayId: s.display_id || null,
-    thumbnail: s.thumbnail.toDataURL()
-  }));
+  return sources
+    // Las ventanas sin imagen son ventanas ocultas de las aplicaciones: no se ofrecen
+    .filter(s => s.id.startsWith('screen:') || !s.thumbnail.isEmpty())
+    .map(s => ({
+      id: s.id,
+      // WhatsApp, por ejemplo, pone el número de mensajes en el título: "WhatsApp (1)"
+      name: s.name.replace(/\s\(\d+\)$/, ''),
+      type: s.id.startsWith('screen:') ? 'screen' : 'window',
+      displayId: s.display_id || null,
+      thumbnail: s.thumbnail.toDataURL()
+    }));
 });
 
 // Una ventana no dice en qué pantalla está. Se busca su posición con Windows y se devuelve
@@ -792,6 +796,11 @@ ipcMain.on('recording-state', (e, paused) => {
   if (teleprompterWindow && !teleprompterWindow.isDestroyed()) {
     teleprompterWindow.webContents.send('rec-state', !!paused);
   }
+});
+// Encuadre de la cara que calcula la burbuja: se reenvía a la ventana principal
+// para que la grabación de ventanas use el mismo recorte que la burbuja
+ipcMain.on('bubble-view', (e, view) => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bubble-view', view);
 });
 ipcMain.on('bubble-drag', (e, action) => {
   if (action === 'start') startBubbleDrag();

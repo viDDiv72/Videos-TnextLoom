@@ -202,6 +202,7 @@
       }
     }
 
+    let lastViewSent = 0;
     function draw(now) {
       const S = size;
       ctx.clearRect(0, 0, S, S);
@@ -219,6 +220,11 @@
         const side = Math.min(view.side, vw, vh);
         const sx = Math.min(Math.max(view.cx - side / 2, 0), vw - side);
         const sy = Math.min(Math.max(view.cy - side / 2, 0), vh - side);
+        // Encuadre compartido: la grabación de ventanas dibuja la burbuja con este mismo recorte
+        if (now - lastViewSent > 100) {
+          lastViewSent = now;
+          window.tnextloom.bubbleView({ fx: sx / vw, fy: sy / vh, fw: side / vw, fh: side / vh });
+        }
         // Espejo, como en la vista previa
         ctx.translate(S, 0);
         ctx.scale(-1, 1);

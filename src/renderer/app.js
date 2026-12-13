@@ -31,7 +31,8 @@ const state = {
   devices: { cameras: [], mics: [] },
   fixAttempted: false,
   compositor: null,
-  bubbleCamStream: null  // cámara para la burbuja cuando se graba una ventana
+  bubbleCamStream: null,  // cámara para la burbuja cuando se graba una ventana
+  bubbleView: null        // encuadre de la cara que calcula la burbuja
 };
 
 // Estado del editor (herramienta activa, dibujo en curso, efecto seleccionado)
@@ -385,8 +386,11 @@ function syncSourceFromSelect() {
 async function loadScreenSources() {
   const prev = state.sourceId;
   // Sin la propia ventana de TnextLoom ni ventanas sin nombre
+  // Sin la propia ventana, y sin nombres repetidos (cada aplicación sale una vez)
+  const seen = new Set();
   const sources = (await window.tnextloom.getSources())
-    .filter(s => s.type === 'screen' || (s.name && s.name !== 'TnextLoom'));
+    .filter(s => s.type === 'screen' || (s.name && s.name !== 'TnextLoom'))
+    .filter(s => s.type === 'screen' || !seen.has(s.name) && seen.add(s.name));
   const select = $('#source-select');
   select.innerHTML = '';
   sources.forEach(src => {
@@ -629,14 +633,19 @@ async function startWindowCompositor(winStream, camStream, layout) {
   const draw = () => {
     ctx.drawImage(video, 0, 0, vw, vh);
     if (cam && cam.readyState >= 2) {
-      const side = Math.min(cam.videoWidth, cam.videoHeight);
+      // Mismo recorte que la burbuja (cara centrada); sin datos, cuadrado central
+      const v = state.bubbleView || { fx: 0, fy: 0, fw: 1, fh: 1 };
+      const sxc = v.fx * cam.videoWidth;
+      const syc = v.fy * cam.videoHeight;
+      const swc = Math.min(v.fw * cam.videoWidth, cam.videoWidth - sxc);
+      const shc = Math.min(v.fh * cam.videoHeight, cam.videoHeight - syc);
       ctx.save();
       ctx.beginPath();
       ctx.arc(bx + d / 2, by + d / 2, d / 2, 0, Math.PI * 2);
       ctx.clip();
       ctx.translate(bx + d, by);
       ctx.scale(-1, 1);
-      ctx.drawImage(cam, (cam.videoWidth - side) / 2, (cam.videoHeight - side) / 2, side, side, 0, 0, d, d);
+      ctx.drawImage(cam, sxc, syc, swc, shc, 0, 0, d, d);
       ctx.restore();
     }
     if (cam) {
@@ -782,6 +791,9 @@ $('#btn-pause-recording').addEventListener('click', () => {
   else pauseRecording();
 });
 $('#btn-cancel-recording').addEventListener('click', cancelRecording);
+
+// Encuadre de la cara de la burbuja (lo calcula la burbuja, en fracciones de la cámara)
+window.tnextloom.onBubbleView((view) => { state.bubbleView = view; });
 
 // Atajos y botón de la burbuja (funcionan aunque la ventana esté minimizada)
 window.tnextloom.onShortcut((action) => {
