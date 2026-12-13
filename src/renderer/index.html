@@ -58,7 +58,7 @@
             </div>
 
             <div class="config-block" id="screen-source-block">
-              <label>Fuente</label>
+              <label>Fuente (pantalla completa recomendada)</label>
               <select id="source-select">
                 <option value="">Seleccionando fuentes…</option>
               </select>
@@ -84,12 +84,20 @@
             <div class="config-block">
               <label class="checkbox-label">
                 <input type="checkbox" id="bubble-cam" checked>
-                Mostrar burbuja de cámara flotante
+                Burbuja de cámara arrastrable (solo en Pantalla + Cámara)
               </label>
               <label class="checkbox-label">
                 <input type="checkbox" id="countdown-enable" checked>
                 Cuenta atrás de 3 segundos
               </label>
+            </div>
+
+            <div class="config-block">
+              <label class="checkbox-label">
+                <input type="checkbox" id="teleprompter-enable">
+                Mostrar teleprompter al grabar (no sale en el vídeo)
+              </label>
+              <textarea id="teleprompter-text" rows="4" placeholder="Escribe o pega aquí el texto que quieres leer…"></textarea>
             </div>
 
             <button class="btn-primary btn-record" id="btn-start-recording">
@@ -137,31 +145,58 @@
             <video id="editor-video" controls playsinline></video>
             <canvas id="annotation-canvas"></canvas>
             <div class="annotation-tools">
-              <button class="tool-btn active" data-tool="select" title="Seleccionar">⬚</button>
+              <button class="tool-btn active" data-tool="select" title="Ver y mover (sin dibujar)">⬚</button>
               <button class="tool-btn" data-tool="arrow" title="Flecha">↗</button>
               <button class="tool-btn" data-tool="rect" title="Cuadro">▭</button>
-              <button class="tool-btn" data-tool="text" title="Texto">T</button>
+              <button class="tool-btn" data-tool="text" title="Texto: escribe abajo y haz clic en el vídeo">T</button>
               <button class="tool-btn" data-tool="pen" title="Dibujo libre">✎</button>
               <input type="color" id="annotation-color" value="#ff4757" title="Color">
-              <button class="tool-btn" id="btn-clear-annotations" title="Borrar anotaciones">🗑</button>
+              <input type="text" id="text-content" placeholder="Texto a poner…" title="Texto para la herramienta T">
+              <input type="number" id="annotation-duration" value="3" min="0.5" step="0.5" title="Segundos que dura cada efecto">
+              <button class="tool-btn" id="btn-clear-annotations" title="Borrar todos los efectos">🗑</button>
             </div>
           </div>
+
           <div class="editor-timeline">
             <div class="timeline-controls">
               <button class="btn-secondary" id="btn-trim-start">Marcar inicio</button>
               <button class="btn-secondary" id="btn-trim-end">Marcar fin</button>
-              <button class="btn-primary" id="btn-apply-trim">Aplicar recorte</button>
+              <button class="btn-secondary" id="btn-trim-reset">Quitar recorte</button>
               <div class="trim-info">
-                <span id="trim-start-display">00:00</span> — <span id="trim-end-display">00:00</span>
+                Recorte: <span id="trim-start-display">00:00</span> — <span id="trim-end-display">--:--</span>
+              </div>
+              <span class="spacer"></span>
+              <button class="btn-primary" id="btn-export">Exportar vídeo</button>
+            </div>
+            <div class="timeline" id="timeline">
+              <div class="timeline-track" id="timeline-track">
+                <div class="timeline-trim" id="timeline-trim"></div>
+                <div class="timeline-cursor" id="timeline-cursor"></div>
+              </div>
+              <div class="timeline-times">
+                <span id="time-current">00:00</span>
+                <span id="time-total">00:00</span>
               </div>
             </div>
+            <div class="export-status hidden" id="export-status">
+              <div class="export-bar"><div id="export-bar-fill"></div></div>
+              <span id="export-text">Exportando…</span>
+            </div>
           </div>
-          <div class="editor-comments">
-            <h3>Comentarios</h3>
-            <div id="comments-list"></div>
-            <div class="comment-input">
-              <input type="text" id="comment-text" placeholder="Escribe un comentario en el tiempo actual…">
-              <button class="btn-primary" id="btn-add-comment">Añadir</button>
+
+          <div class="editor-side">
+            <div class="editor-effects">
+              <h3>Textos y efectos</h3>
+              <p class="hint">Cada efecto aparece entre su inicio y su fin. Cambia los segundos aquí.</p>
+              <div id="effects-list"></div>
+            </div>
+            <div class="editor-comments">
+              <h3>Comentarios</h3>
+              <div id="comments-list"></div>
+              <div class="comment-input">
+                <input type="text" id="comment-text" placeholder="Comentario en el tiempo actual…">
+                <button class="btn-primary" id="btn-add-comment">Añadir</button>
+              </div>
             </div>
           </div>
         </div>

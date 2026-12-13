@@ -27,6 +27,9 @@
       "assets/**/*",
       "node_modules/**/*"
     ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**"
+    ],
     "win": {
       "target": "nsis",
       "icon": "assets/icon.ico"
@@ -45,5 +48,8 @@
   },
   "allowScripts": {
     "electron@34.5.8": true
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.3.0"
   }
 }

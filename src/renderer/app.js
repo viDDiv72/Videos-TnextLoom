@@ -1,8 +1,11 @@
 // TnextLoom - Aplicación de grabación, edición y colaboración
 
+const TP_KEY = 'tnl-teleprompter-text';
+
 const state = {
   mode: 'screen-camera',
   sourceId: null,
+  sourceDisplayId: null,
   cameraStream: null,
   micStream: null,
   screenStream: null,
@@ -11,28 +14,54 @@ const state = {
   chunks: [],
   isRecording: false,
   isPaused: false,
+  isCancelled: false,
   startTime: null,
   pausedTime: 0,
   pauseStart: null,
-  currentRecordingPath: null,
+  timerInterval: null,
   currentVideoFile: null,
-  editorAnnotations: [],
+  effects: [],          // textos y dibujos con hora de inicio y fin (coordenadas 0..1)
   trimStart: null,
   trimEnd: null,
   comments: [],
-  devices: { cameras: [], mics: [] }
+  devices: { cameras: [], mics: [] },
+  fixAttempted: false
+};
+
+// Estado del editor (herramienta activa, dibujo en curso, efecto seleccionado)
+const editor = {
+  tool: 'select',
+  drawing: null,
+  selectedId: null,
+  ready: false,
+  looping: false,
+  canvasKey: ''
 };
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
 
+function fileUrl(p) {
+  return `file:///${p.replace(/\\/g, '/')}`;
+}
+
+function formatTime(seconds) {
+  if (!Number.isFinite(seconds)) return '--:--';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
+function showTab(name) {
+  $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  $$('.tab-panel').forEach(p => p.classList.remove('active'));
+  $(`#tab-${name}`).classList.add('active');
+}
+
 // ---------- Tabs ----------
 $$('.tab').forEach(tab => {
   tab.addEventListener('click', () => {
-    $$('.tab').forEach(t => t.classList.remove('active'));
-    $$('.tab-panel').forEach(p => p.classList.remove('active'));
-    tab.classList.add('active');
-    $(`#tab-${tab.dataset.tab}`).classList.add('active');
+    showTab(tab.dataset.tab);
     if (tab.dataset.tab === 'library') loadLibrary();
     if (tab.dataset.tab === 'settings') loadSettings();
   });
@@ -58,6 +87,8 @@ async function enumerateDevices() {
 
   const camSelect = $('#camera-select');
   const micSelect = $('#mic-select');
+  const prevCam = camSelect.value;
+  const prevMic = micSelect.value;
   camSelect.innerHTML = '';
   micSelect.innerHTML = '';
 
@@ -74,14 +105,22 @@ async function enumerateDevices() {
     opt.textContent = mic.label || `Micrófono ${i + 1}`;
     micSelect.appendChild(opt);
   });
+
+  if (prevCam) camSelect.value = prevCam;
+  if (prevMic) micSelect.value = prevMic;
 }
 
 // ---------- Camera preview ----------
-async function refreshCameraPreview() {
+function stopCameraPreview() {
   if (state.cameraStream) {
     state.cameraStream.getTracks().forEach(t => t.stop());
     state.cameraStream = null;
   }
+  $('#camera-preview').srcObject = null;
+}
+
+async function refreshCameraPreview() {
+  stopCameraPreview();
 
   if (state.mode === 'screen') {
     $('#camera-preview').style.display = 'none';
@@ -90,11 +129,11 @@ async function refreshCameraPreview() {
   }
 
   try {
-    const constraints = {
-      video: { deviceId: $('#camera-select').value ? { exact: $('#camera-select').value } : true },
+    const camId = $('#camera-select').value;
+    state.cameraStream = await navigator.mediaDevices.getUserMedia({
+      video: camId ? { deviceId: { exact: camId } } : true,
       audio: false
-    };
-    state.cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
+    });
     $('#camera-preview').srcObject = state.cameraStream;
     $('#camera-preview').style.display = 'block';
     $('#camera-empty').style.display = 'none';
@@ -106,19 +145,18 @@ async function refreshCameraPreview() {
 }
 
 // ---------- Microphone level ----------
-let micAnalyser = null;
 let micAnimationId = null;
 
 function startMicLevel(stream) {
   const audioCtx = new AudioContext();
   const source = audioCtx.createMediaStreamSource(stream);
-  micAnalyser = audioCtx.createAnalyser();
-  micAnalyser.fftSize = 256;
-  source.connect(micAnalyser);
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 256;
+  source.connect(analyser);
 
-  const data = new Uint8Array(micAnalyser.frequencyBinCount);
+  const data = new Uint8Array(analyser.frequencyBinCount);
   function update() {
-    micAnalyser.getByteFrequencyData(data);
+    analyser.getByteFrequencyData(data);
     const avg = data.reduce((a, b) => a + b, 0) / data.length;
     $('#mic-level').style.width = `${Math.min(avg * 2, 100)}%`;
     micAnimationId = requestAnimationFrame(update);
@@ -133,6 +171,12 @@ function stopMicLevel() {
 }
 
 // ---------- Screen sources ----------
+function syncSourceFromSelect() {
+  const select = $('#source-select');
+  state.sourceId = select.value || null;
+  state.sourceDisplayId = select.selectedOptions[0]?.dataset.displayId || null;
+}
+
 async function loadScreenSources() {
   const sources = await window.tnextloom.getSources();
   const select = $('#source-select');
@@ -140,28 +184,33 @@ async function loadScreenSources() {
   sources.forEach(src => {
     const opt = document.createElement('option');
     opt.value = src.id;
+    opt.dataset.displayId = src.displayId || '';
     opt.textContent = `${src.type === 'screen' ? '🖥' : '🪟'} ${src.name}`;
     select.appendChild(opt);
   });
-  if (sources.length > 0) {
-    state.sourceId = sources[0].id;
-  }
+  const first = sources.find(s => s.type === 'screen') || sources[0];
+  if (first) select.value = first.id;
+  syncSourceFromSelect();
 }
 
-$('#source-select')?.addEventListener('change', (e) => {
-  state.sourceId = e.target.value;
-});
+$('#source-select').addEventListener('change', syncSourceFromSelect);
+
+// ---------- Teleprompter text (se guarda entre sesiones) ----------
+const tpInput = $('#teleprompter-text');
+tpInput.value = localStorage.getItem(TP_KEY) || '';
+tpInput.addEventListener('input', () => localStorage.setItem(TP_KEY, tpInput.value));
 
 // ---------- Recording ----------
 async function startRecording() {
   try {
     const wantScreen = state.mode === 'screen' || state.mode === 'screen-camera';
-    const wantCamera = state.mode === 'camera' || state.mode === 'screen-camera';
-    const wantMic = true;
+    const wantCamera = state.mode === 'camera';
+    const showBubble = state.mode === 'screen-camera' && $('#bubble-cam').checked;
+    const useTeleprompter = $('#teleprompter-enable').checked;
 
     state.chunks = [];
 
-    // Screen stream
+    // Pantalla
     if (wantScreen) {
       state.screenStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -175,27 +224,43 @@ async function startRecording() {
       });
     }
 
-    // Camera stream
+    // Solo cámara: se graba la cámara. Se suelta la vista previa para no pelear por el dispositivo.
     if (wantCamera) {
+      stopCameraPreview();
+      const camId = $('#camera-select').value;
       state.cameraStream = await navigator.mediaDevices.getUserMedia({
-        video: { deviceId: $('#camera-select').value ? { exact: $('#camera-select').value } : true },
+        video: camId ? { deviceId: { exact: camId } } : true,
         audio: false
       });
+      $('#camera-preview').srcObject = state.cameraStream;
     }
 
-    // Mic stream
-    state.micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    // Micrófono elegido en la lista
+    const micId = $('#mic-select').value;
+    state.micStream = await navigator.mediaDevices.getUserMedia({
+      audio: micId ? { deviceId: { exact: micId } } : true
+    });
 
-    // Combine streams
+    // Burbuja, teleprompter y ocultar la ventana de TnextLoom. Va antes de la cuenta atrás
+    // para que la ventana ya esté oculta cuando empiece a contar.
+    window.tnextloom.recordingStarted({
+      showBubble,
+      displayId: state.sourceDisplayId,
+      cameraId: $('#camera-select').value,
+      teleprompter: useTeleprompter,
+      teleprompterText: tpInput.value
+    });
+
+    if ($('#countdown-enable').checked) {
+      await runCountdown();
+    }
+
+    // El grabador empieza después de la cuenta atrás
     state.combinedStream = new MediaStream();
-    if (state.screenStream) {
-      state.screenStream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
-    } else if (state.cameraStream) {
-      state.cameraStream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
-    }
+    const videoSource = state.screenStream || state.cameraStream;
+    videoSource.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
     state.micStream.getAudioTracks().forEach(t => state.combinedStream.addTrack(t));
 
-    // MediaRecorder
     const mimeTypes = ['video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
     const mimeType = mimeTypes.find(m => MediaRecorder.isTypeSupported(m)) || 'video/webm';
     state.mediaRecorder = new MediaRecorder(state.combinedStream, {
@@ -213,27 +278,17 @@ async function startRecording() {
     state.startTime = Date.now();
     state.pausedTime = 0;
 
-    // Countdown
-    if ($('#countdown-enable').checked) {
-      await runCountdown();
-    }
-
-    // UI state
     $('#btn-start-recording').disabled = true;
     $('#recording-hud').classList.remove('hidden');
-    $('#countdown-overlay').classList.add('hidden');
 
     startMicLevel(state.micStream);
     startTimer();
-
-    window.tnextloom.recordingStarted({
-      showOverlay: $('#bubble-cam').checked && wantScreen,
-      mode: state.mode
-    });
   } catch (err) {
     console.error('Error al iniciar grabación:', err);
     alert('No se pudo iniciar la grabación: ' + err.message);
+    window.tnextloom.recordingStopped();
     cleanupStreams();
+    refreshCameraPreview();
   }
 }
 
@@ -259,9 +314,7 @@ function startTimer() {
   state.timerInterval = setInterval(() => {
     if (state.isPaused || state.pauseStart) return;
     const elapsed = Date.now() - state.startTime - state.pausedTime;
-    const mins = Math.floor(elapsed / 60000);
-    const secs = Math.floor((elapsed % 60000) / 1000);
-    $('#rec-time').textContent = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+    $('#rec-time').textContent = formatTime(elapsed / 1000);
   }, 200);
 }
 
@@ -320,11 +373,13 @@ async function onRecordingStopped() {
     state.isCancelled = false;
     state.chunks = [];
     cleanupStreams();
+    refreshCameraPreview();
     return;
   }
 
   const blob = new Blob(state.chunks, { type: 'video/webm' });
   cleanupStreams();
+  refreshCameraPreview();
 
   const timestamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
   const filename = `TnextLoom-${timestamp}.webm`;
@@ -336,17 +391,12 @@ async function onRecordingStopped() {
   });
 
   if (result.success) {
-    state.currentRecordingPath = result.path;
     if ($('#settings-autotranscribe')?.checked) {
-      // Placeholder: la transcripción real se genera al abrir el editor
-      console.log('Transcripción automática activada (se generará al abrir el editor)');
+      // Placeholder: la transcripción real aún no está implementada
+      console.log('Transcripción automática activada (pendiente de implementar)');
     }
     loadLibrary();
-    // Switch to library tab
-    $$('.tab').forEach(t => t.classList.remove('active'));
-    $$('.tab-panel').forEach(p => p.classList.remove('active'));
-    $(`[data-tab="library"]`).classList.add('active');
-    $('#tab-library').classList.add('active');
+    showTab('library');
   } else {
     alert('Error al guardar la grabación: ' + result.error);
   }
@@ -376,7 +426,7 @@ async function loadLibrary() {
     card.className = 'recording-card';
 
     const video = document.createElement('video');
-    video.src = `file:///${rec.path.replace(/\\/g, '/')}`;
+    video.src = fileUrl(rec.path);
     video.muted = true;
     video.preload = 'metadata';
     video.addEventListener('mouseenter', () => video.play());
@@ -429,171 +479,512 @@ async function loadLibrary() {
 }
 
 $('#btn-refresh-library').addEventListener('click', loadLibrary);
-$('#btn-goto-library').addEventListener('click', () => {
-  $(`[data-tab="library"]`).click();
-});
+$('#btn-goto-library').addEventListener('click', () => showTab('library'));
 
-// ---------- Editor ----------
+// ---------- Editor: carga ----------
 function openEditor(recording) {
   state.currentVideoFile = recording;
-  state.editorAnnotations = [];
+  state.effects = [];
   state.comments = [];
   state.trimStart = null;
   state.trimEnd = null;
+  state.fixAttempted = false;
+  editor.drawing = null;
+  editor.selectedId = null;
 
   $('#editor-empty').classList.add('hidden');
   $('#editor-layout').classList.remove('hidden');
+  showTab('editor');
 
   const video = $('#editor-video');
-  video.src = `file:///${recording.path.replace(/\\/g, '/')}`;
+  video.onloadedmetadata = onVideoMetadata;
+  video.ondurationchange = renderTimeline;
+  video.src = fileUrl(recording.path);
 
-  $$('.tab').forEach(t => t.classList.remove('active'));
-  $$('.tab-panel').forEach(p => p.classList.remove('active'));
-  $(`[data-tab="editor"]`).classList.add('active');
-  $('#tab-editor').classList.add('active');
-
-  setupAnnotationCanvas();
+  setupEditorOnce();
+  renderEffects();
+  renderTimeline();
   loadComments(recording.path);
 }
 
-function setupAnnotationCanvas() {
-  const canvas = $('#annotation-canvas');
+// Las grabaciones de MediaRecorder no tienen duración: sin esto no se puede buscar dentro.
+async function onVideoMetadata() {
   const video = $('#editor-video');
-  let currentTool = 'select';
-  let isDrawing = false;
-  let startX = 0, startY = 0;
-  let currentShape = null;
+  const rec = state.currentVideoFile;
+  if (!Number.isFinite(video.duration) && rec && rec.name.endsWith('.webm') && !state.fixAttempted) {
+    state.fixAttempted = true;
+    showStatus('Preparando el vídeo para poder buscar dentro…');
+    const res = await window.tnextloom.fixRecording(rec.path);
+    hideStatus();
+    if (!res.success) {
+      alert('No se pudo preparar el vídeo: ' + res.error);
+      return;
+    }
+    video.src = fileUrl(rec.path) + '?v=' + Date.now();
+    return;
+  }
+  renderTimeline();
+}
+
+// ---------- Editor: dibujo y efectos ----------
+function clamp01(v) {
+  return Math.min(1, Math.max(0, v));
+}
+
+function drawArrow(ctx, x, y, x2, y2, lw) {
+  const head = Math.max(12, lw * 5);
+  const ang = Math.atan2(y2 - y, x2 - x);
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(x2, y2);
+  ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
+  ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
+  ctx.closePath();
+  ctx.fill();
+}
+
+// Dibuja un efecto. Las coordenadas van de 0 a 1 para que sirvan tanto en la
+// vista previa como en el vídeo exportado (w y h son el tamaño del lienzo).
+function drawEffect(ctx, fx, w, h) {
+  ctx.save();
+  ctx.strokeStyle = fx.color;
+  ctx.fillStyle = fx.color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  const lw = Math.max(2, h * 0.006);
+  ctx.lineWidth = lw;
+
+  const x = fx.x * w;
+  const y = fx.y * h;
+
+  if (fx.tool === 'rect') {
+    const x2 = fx.x2 * w;
+    const y2 = fx.y2 * h;
+    ctx.strokeRect(Math.min(x, x2), Math.min(y, y2), Math.abs(x2 - x), Math.abs(y2 - y));
+  } else if (fx.tool === 'arrow') {
+    drawArrow(ctx, x, y, fx.x2 * w, fx.y2 * h, lw);
+  } else if (fx.tool === 'pen' && fx.points && fx.points.length > 1) {
+    ctx.beginPath();
+    fx.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x * w, p.y * h) : ctx.lineTo(p.x * w, p.y * h)));
+    ctx.stroke();
+  } else if (fx.tool === 'text') {
+    const size = Math.round(h * 0.05);
+    ctx.font = `bold ${size}px "Segoe UI", system-ui, sans-serif`;
+    ctx.textBaseline = 'top';
+    const pad = size * 0.3;
+    const tw = ctx.measureText(fx.text).width;
+    ctx.fillStyle = 'rgba(0,0,0,0.6)';
+    ctx.fillRect(x - pad, y - pad, tw + pad * 2, size + pad * 2);
+    ctx.fillStyle = fx.color;
+    ctx.fillText(fx.text, x, y);
+  }
+  ctx.restore();
+}
+
+function renderEffectPng(fx, w, h) {
+  const c = document.createElement('canvas');
+  c.width = w;
+  c.height = h;
+  drawEffect(c.getContext('2d'), fx, w, h);
+  return c.toDataURL('image/png');
+}
+
+// Ajusta el lienzo al cuadro real del vídeo (sin las franjas negras)
+function fitCanvas() {
+  const video = $('#editor-video');
+  const canvas = $('#annotation-canvas');
+  const box = video.getBoundingClientRect();
+  if (!box.width || !box.height) return false;
+  const vw = video.videoWidth || box.width;
+  const vh = video.videoHeight || box.height;
+  const scale = Math.min(box.width / vw, box.height / vh);
+  const w = Math.round(vw * scale);
+  const h = Math.round(vh * scale);
+  const left = Math.round((box.width - w) / 2);
+  const top = Math.round((box.height - h) / 2);
+  const key = [w, h, left, top].join(',');
+  if (key !== editor.canvasKey) {
+    editor.canvasKey = key;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.style.left = left + 'px';
+    canvas.style.top = top + 'px';
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  return true;
+}
+
+function renderPreview() {
+  if (!fitCanvas()) return;
+  const canvas = $('#annotation-canvas');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  const t = $('#editor-video').currentTime;
+  state.effects.forEach(fx => {
+    if (t >= fx.start && t <= fx.end) drawEffect(ctx, fx, canvas.width, canvas.height);
+  });
+  if (editor.drawing) drawEffect(ctx, editor.drawing, canvas.width, canvas.height);
+}
+
+function updateCursor() {
+  const video = $('#editor-video');
+  const dur = video.duration;
+  $('#time-current').textContent = formatTime(video.currentTime);
+  if (!Number.isFinite(dur) || dur <= 0) return;
+  $('#timeline-cursor').style.left = (video.currentTime / dur * 100) + '%';
+}
+
+function startPreviewLoop() {
+  if (editor.looping) return;
+  editor.looping = true;
+  const loop = () => {
+    if ($('#tab-editor').classList.contains('active') && !$('#editor-layout').classList.contains('hidden')) {
+      renderPreview();
+      updateCursor();
+    }
+    requestAnimationFrame(loop);
+  };
+  loop();
+}
+
+function canvasPos(e) {
+  const r = $('#annotation-canvas').getBoundingClientRect();
+  return {
+    x: clamp01((e.clientX - r.left) / r.width),
+    y: clamp01((e.clientY - r.top) / r.height)
+  };
+}
+
+function addEffect(fx) {
+  fx.id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+  state.effects.push(fx);
+  editor.selectedId = fx.id;
+  renderEffects();
+  renderTimeline();
+}
+
+function selectEffect(id) {
+  const fx = state.effects.find(f => f.id === id);
+  if (!fx) return;
+  editor.selectedId = id;
+  $('#editor-video').currentTime = fx.start;
+  renderEffects();
+}
+
+function describeEffect(fx) {
+  const names = { text: 'Texto', arrow: 'Flecha', rect: 'Cuadro', pen: 'Dibujo' };
+  return fx.tool === 'text' ? `Texto: ${fx.text}` : names[fx.tool];
+}
+
+function setupEditorOnce() {
+  if (editor.ready) return;
+  editor.ready = true;
+
+  const video = $('#editor-video');
+  const canvas = $('#annotation-canvas');
 
   $$('.tool-btn[data-tool]').forEach(btn => {
     btn.addEventListener('click', () => {
       $$('.tool-btn[data-tool]').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
-      currentTool = btn.dataset.tool;
-      canvas.style.pointerEvents = currentTool === 'select' ? 'none' : 'auto';
+      editor.tool = btn.dataset.tool;
+      canvas.style.pointerEvents = editor.tool === 'select' ? 'none' : 'auto';
     });
   });
 
   $('#btn-clear-annotations').addEventListener('click', () => {
-    state.editorAnnotations = [];
-    redrawAnnotations();
+    if (state.effects.length && confirm('¿Borrar todos los textos y efectos?')) {
+      state.effects = [];
+      editor.selectedId = null;
+      renderEffects();
+      renderTimeline();
+    }
   });
 
-  function getPos(e) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: (e.clientX - rect.left) / rect.width * canvas.width,
-      y: (e.clientY - rect.top) / rect.height * canvas.height
-    };
-  }
-
   canvas.addEventListener('mousedown', (e) => {
-    if (currentTool === 'select') return;
-    isDrawing = true;
-    const pos = getPos(e);
-    startX = pos.x;
-    startY = pos.y;
-    currentShape = {
-      tool: currentTool,
-      color: $('#annotation-color').value,
+    if (editor.tool === 'select') return;
+    const pos = canvasPos(e);
+    const t = video.currentTime;
+    const dur = Math.max(0.5, Number($('#annotation-duration').value) || 3);
+    const color = $('#annotation-color').value;
+
+    if (editor.tool === 'text') {
+      const text = $('#text-content').value.trim();
+      if (!text) {
+        alert('Escribe primero el texto en la casilla de arriba.');
+        return;
+      }
+      addEffect({ tool: 'text', text, color, x: pos.x, y: pos.y, start: t, end: t + dur });
+      return;
+    }
+
+    editor.drawing = {
+      tool: editor.tool, color,
       x: pos.x, y: pos.y, x2: pos.x, y2: pos.y,
-      time: video.currentTime
+      points: [pos], start: t, end: t + dur
     };
   });
 
   canvas.addEventListener('mousemove', (e) => {
-    if (!isDrawing) return;
-    const pos = getPos(e);
-    currentShape.x2 = pos.x;
-    currentShape.y2 = pos.y;
-    redrawAnnotations();
-    drawShape(currentShape);
+    const d = editor.drawing;
+    if (!d) return;
+    const pos = canvasPos(e);
+    d.x2 = pos.x;
+    d.y2 = pos.y;
+    if (d.tool === 'pen') d.points.push(pos);
   });
 
-  canvas.addEventListener('mouseup', () => {
-    if (!isDrawing) return;
-    isDrawing = false;
-    state.editorAnnotations.push(currentShape);
-    currentShape = null;
+  const finishDrawing = () => {
+    const d = editor.drawing;
+    if (!d) return;
+    editor.drawing = null;
+    const moved = Math.hypot(d.x2 - d.x, d.y2 - d.y);
+    const valid = d.tool === 'pen' ? d.points.length > 1 : moved > 0.005;
+    if (valid) addEffect(d);
+  };
+  canvas.addEventListener('mouseup', finishDrawing);
+  canvas.addEventListener('mouseleave', finishDrawing);
+
+  // Clic en la línea de tiempo para ir a ese punto
+  $('#timeline-track').addEventListener('click', (e) => {
+    const dur = video.duration;
+    if (!Number.isFinite(dur)) return;
+    const r = $('#timeline-track').getBoundingClientRect();
+    video.currentTime = clamp01((e.clientX - r.left) / r.width) * dur;
   });
 
-  function drawShape(shape) {
-    const ctx = canvas.getContext('2d');
-    ctx.strokeStyle = shape.color;
-    ctx.fillStyle = shape.color;
-    ctx.lineWidth = 3;
-
-    if (shape.tool === 'rect') {
-      ctx.strokeRect(shape.x, shape.y, shape.x2 - shape.x, shape.y2 - shape.y);
-    } else if (shape.tool === 'arrow') {
-      drawArrow(ctx, shape.x, shape.y, shape.x2, shape.y2);
-    } else if (shape.tool === 'pen') {
-      ctx.beginPath();
-      ctx.moveTo(shape.x, shape.y);
-      ctx.lineTo(shape.x2, shape.y2);
-      ctx.stroke();
-      if (shape.points) {
-        shape.points.forEach(p => ctx.lineTo(p.x, p.y));
-      }
-      ctx.stroke();
-    }
-  }
-
-  function drawArrow(ctx, fromX, fromY, toX, toY) {
-    const headLen = 12;
-    const angle = Math.atan2(toY - fromY, toX - fromX);
-    ctx.beginPath();
-    ctx.moveTo(fromX, fromY);
-    ctx.lineTo(toX, toY);
-    ctx.stroke();
-    ctx.beginPath();
-    ctx.moveTo(toX, toY);
-    ctx.lineTo(toX - headLen * Math.cos(angle - Math.PI / 6), toY - headLen * Math.sin(angle - Math.PI / 6));
-    ctx.lineTo(toX - headLen * Math.cos(angle + Math.PI / 6), toY - headLen * Math.sin(angle + Math.PI / 6));
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  function redrawAnnotations() {
-    const rect = video.getBoundingClientRect();
-    canvas.width = rect.width * window.devicePixelRatio;
-    canvas.height = rect.height * window.devicePixelRatio;
-    const ctx = canvas.getContext('2d');
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    state.editorAnnotations.forEach(drawShape);
-  }
-
-  video.addEventListener('loadedmetadata', redrawAnnotations);
-  window.addEventListener('resize', redrawAnnotations);
+  startPreviewLoop();
 }
 
-// Trim controls
+function renderEffects() {
+  const list = $('#effects-list');
+  list.innerHTML = '';
+  if (!state.effects.length) {
+    list.innerHTML = '<p class="hint">Aún no hay textos ni efectos.</p>';
+    return;
+  }
+
+  [...state.effects].sort((a, b) => a.start - b.start).forEach(fx => {
+    const item = document.createElement('div');
+    item.className = 'effect-item' + (fx.id === editor.selectedId ? ' active' : '');
+
+    const head = document.createElement('div');
+    head.className = 'effect-head';
+    const name = document.createElement('span');
+    name.className = 'effect-text';
+    name.textContent = describeEffect(fx);
+    name.style.cursor = 'pointer';
+    name.onclick = () => selectEffect(fx.id);
+    const del = document.createElement('button');
+    del.textContent = '✕';
+    del.title = 'Borrar';
+    del.onclick = () => {
+      state.effects = state.effects.filter(f => f.id !== fx.id);
+      if (editor.selectedId === fx.id) editor.selectedId = null;
+      renderEffects();
+      renderTimeline();
+    };
+    head.appendChild(name);
+    head.appendChild(del);
+
+    const times = document.createElement('div');
+    times.className = 'effect-times';
+    const startIn = document.createElement('input');
+    startIn.type = 'number';
+    startIn.step = '0.1';
+    startIn.min = '0';
+    startIn.value = fx.start.toFixed(1);
+    const endIn = document.createElement('input');
+    endIn.type = 'number';
+    endIn.step = '0.1';
+    endIn.min = '0';
+    endIn.value = fx.end.toFixed(1);
+    times.append('Desde ', startIn, ' s  hasta ', endIn, ' s');
+
+    startIn.addEventListener('change', () => {
+      const v = Number(startIn.value);
+      if (!Number.isFinite(v) || v < 0) return renderEffects();
+      fx.start = v;
+      if (fx.end <= fx.start) fx.end = fx.start + 0.5;
+      renderEffects();
+      renderTimeline();
+    });
+    endIn.addEventListener('change', () => {
+      const v = Number(endIn.value);
+      if (!Number.isFinite(v) || v <= fx.start) return renderEffects();
+      fx.end = v;
+      renderEffects();
+      renderTimeline();
+    });
+
+    item.appendChild(head);
+    item.appendChild(times);
+    list.appendChild(item);
+  });
+}
+
+// ---------- Editor: línea de tiempo ----------
+function pct(seconds) {
+  const dur = $('#editor-video').duration;
+  return Number.isFinite(dur) && dur > 0 ? (seconds / dur) * 100 : 0;
+}
+
+function updateTrimInfo() {
+  const dur = $('#editor-video').duration;
+  const hasTrim = state.trimStart !== null || state.trimEnd !== null;
+  $('#trim-start-display').textContent = formatTime(state.trimStart ?? 0);
+  $('#trim-end-display').textContent = state.trimEnd !== null
+    ? formatTime(state.trimEnd)
+    : (hasTrim ? formatTime(dur) : 'final');
+}
+
+function renderTimeline() {
+  const video = $('#editor-video');
+  const dur = video.duration;
+  const track = $('#timeline-track');
+  track.querySelectorAll('.timeline-bar, .timeline-mark').forEach(n => n.remove());
+  $('#time-total').textContent = formatTime(dur);
+  updateTrimInfo();
+
+  if (!Number.isFinite(dur) || dur <= 0) return;
+
+  // Zona de recorte (lo que se conserva)
+  const trim = $('#timeline-trim');
+  if (state.trimStart === null && state.trimEnd === null) {
+    trim.style.display = 'none';
+  } else {
+    const a = state.trimStart ?? 0;
+    const b = state.trimEnd ?? dur;
+    trim.style.display = 'block';
+    trim.style.left = pct(a) + '%';
+    trim.style.width = Math.max(0, pct(b) - pct(a)) + '%';
+  }
+
+  // Textos y efectos como barras de color
+  state.effects.forEach(fx => {
+    const bar = document.createElement('div');
+    bar.className = 'timeline-bar';
+    bar.style.left = pct(fx.start) + '%';
+    bar.style.width = Math.max(0.4, pct(fx.end) - pct(fx.start)) + '%';
+    bar.style.background = fx.color;
+    bar.title = `${describeEffect(fx)} (${formatTime(fx.start)} - ${formatTime(fx.end)})`;
+    bar.onclick = (e) => { e.stopPropagation(); selectEffect(fx.id); };
+    track.appendChild(bar);
+  });
+
+  // Comentarios como puntos
+  state.comments.forEach(c => {
+    const mark = document.createElement('div');
+    mark.className = 'timeline-mark';
+    mark.style.left = pct(c.time) + '%';
+    mark.title = `${formatTime(c.time)} · ${c.text}`;
+    track.appendChild(mark);
+  });
+
+  updateCursor();
+}
+
+// Recorte
 $('#btn-trim-start').addEventListener('click', () => {
   state.trimStart = $('#editor-video').currentTime;
-  $('#trim-start-display').textContent = formatTime(state.trimStart);
+  if (state.trimEnd !== null && state.trimEnd <= state.trimStart) state.trimEnd = null;
+  renderTimeline();
 });
 
 $('#btn-trim-end').addEventListener('click', () => {
-  state.trimEnd = $('#editor-video').currentTime;
-  $('#trim-end-display').textContent = formatTime(state.trimEnd);
-});
-
-$('#btn-apply-trim').addEventListener('click', () => {
-  if (state.trimStart === null || state.trimEnd === null) {
-    alert('Marca primero el inicio y el fin del recorte.');
+  const t = $('#editor-video').currentTime;
+  if (state.trimStart !== null && t <= state.trimStart) {
+    alert('El fin del recorte debe ser posterior al inicio.');
     return;
   }
-  if (state.trimEnd <= state.trimStart) {
-    alert('El fin debe ser posterior al inicio.');
-    return;
-  }
-  alert(`Recorte aplicado: ${formatTime(state.trimStart)} — ${formatTime(state.trimEnd)}\n\n(El recorte real del archivo se implementará con FFmpeg)`);
+  state.trimEnd = t;
+  renderTimeline();
 });
 
-function formatTime(seconds) {
-  const mins = Math.floor(seconds / 60);
-  const secs = Math.floor(seconds % 60);
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+$('#btn-trim-reset').addEventListener('click', () => {
+  state.trimStart = null;
+  state.trimEnd = null;
+  renderTimeline();
+});
+
+// ---------- Editor: exportar ----------
+function showStatus(text, pctValue = null) {
+  $('#export-status').classList.remove('hidden');
+  $('#export-text').textContent = text;
+  if (pctValue !== null) $('#export-bar-fill').style.width = pctValue + '%';
 }
+
+function hideStatus() {
+  $('#export-status').classList.add('hidden');
+  $('#export-bar-fill').style.width = '0%';
+}
+
+async function exportVideo() {
+  const video = $('#editor-video');
+  const rec = state.currentVideoFile;
+  if (!rec) return;
+  if (!Number.isFinite(video.duration)) {
+    alert('Espera a que el vídeo termine de cargar.');
+    return;
+  }
+
+  const dur = video.duration;
+  const start = state.trimStart ?? 0;
+  const end = state.trimEnd ?? dur;
+  if (!(end > start)) {
+    alert('El fin del recorte debe ser posterior al inicio.');
+    return;
+  }
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  if (!vw || !vh) {
+    alert('No se pudo leer el tamaño del vídeo.');
+    return;
+  }
+
+  const btn = $('#btn-export');
+  btn.disabled = true;
+  showStatus('Preparando textos y efectos…', 0);
+
+  const overlays = state.effects.map(fx => ({
+    start: fx.start,
+    end: fx.end,
+    dataUrl: renderEffectPng(fx, vw, vh)
+  }));
+
+  const unsubscribe = window.tnextloom.onExportProgress((pct) => {
+    showStatus(`Exportando… ${pct}%`, pct);
+  });
+
+  try {
+    showStatus('Exportando… 0%', 0);
+    const res = await window.tnextloom.exportVideo({
+      sourcePath: rec.path,
+      duration: dur,
+      trimStart: start,
+      trimEnd: end,
+      overlays
+    });
+    if (res.success) {
+      showStatus('Listo: ' + res.path.split(/[\\/]/).pop(), 100);
+      loadLibrary();
+    } else {
+      hideStatus();
+      alert('No se pudo exportar el vídeo:\n' + res.error);
+    }
+  } finally {
+    unsubscribe();
+    btn.disabled = false;
+  }
+}
+
+$('#btn-export').addEventListener('click', exportVideo);
 
 // ---------- Comments ----------
 async function loadComments(recordingPath) {
@@ -601,6 +992,7 @@ async function loadComments(recordingPath) {
   const saved = await window.tnextloom.readFileJson(commentsFile);
   state.comments = saved || [];
   renderComments();
+  renderTimeline();
 }
 
 async function saveComments() {
@@ -635,6 +1027,7 @@ $('#btn-add-comment').addEventListener('click', () => {
   state.comments.push({ time: $('#editor-video').currentTime, text });
   $('#comment-text').value = '';
   renderComments();
+  renderTimeline();
   saveComments();
 });
 
@@ -652,7 +1045,7 @@ $('#btn-change-folder').addEventListener('click', async () => {
   const newDir = await window.tnextloom.selectDirectory();
   if (newDir) {
     $('#settings-folder').value = newDir;
-    // Nota: cambiar la carpeta requiere reiniciar la app (implementación futura)
+    // Nota: cambiar la carpeta requiere reiniciar la app (pendiente)
   }
 });
 
@@ -662,7 +1055,7 @@ async function init() {
   await loadScreenSources();
   await refreshCameraPreview();
 
-  // Request mic permission to get device labels
+  // Permiso de micrófono para ver los nombres de los dispositivos
   try {
     const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     tempStream.getTracks().forEach(t => t.stop());

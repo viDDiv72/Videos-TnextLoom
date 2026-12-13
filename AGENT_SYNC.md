@@ -43,7 +43,11 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 - Grabar pantalla completa o una ventana, con cámara y micrófono, y elegir dispositivos.
 - Vista previa de cámara y nivel de micrófono.
 - Cuenta regresiva, temporizador, pausa, reanudar y cancelar.
-- Burbuja de cámara y barra de herramientas superpuestas en la pantalla (ventana overlay transparente).
+- Burbuja de cámara redonda y arrastrable (ventana aparte, sí se graba con la pantalla). Se abre en la pantalla elegida en «Fuente».
+- Teleprompter (ventana aparte, oculta a la captura) con el texto de la pestaña Grabar.
+- La ventana de TnextLoom se oculta a la captura mientras se graba (`setContentProtection`).
+- Editor: línea de tiempo con clic para ir a un punto, textos y dibujos con hora de inicio y fin, marcas de comentarios y recorte.
+- Exportar vídeo con FFmpeg (`ffmpeg-static`): recorte y efectos quedan dentro del archivo `…-editado.mp4`.
 - Biblioteca: listar, abrir, borrar a la papelera y mostrar en carpeta.
 - Editor: reproducir, anotar sobre el video (con color) y limpiar anotaciones.
 - Comentarios por grabación, guardados en JSON.
@@ -60,7 +64,8 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 | `src/preload.js` | `contextBridge`: expone `window.tnextloom` al renderer |
 | `src/renderer/app.js` | Lógica de la interfaz (~680 líneas): grabar, biblioteca, editor, comentarios, ajustes |
 | `src/renderer/index.html` | Pestañas: Grabar, Biblioteca, Editor, Ajustes |
-| `src/renderer/overlay.html` | Ventana superpuesta: burbuja de cámara y barra de herramientas |
+| `src/renderer/overlay.html` | Ventana de la burbuja de cámara (redonda, arrastrable) |
+| `src/renderer/teleprompter.html` | Ventana del teleprompter (texto, velocidad, tamaño, espacio para pausar) |
 | `src/renderer/styles.css` | Estilos |
 | `assets/` | Iconos (`icon.ico`, `icon.svg`, PNG). Falta `icon.icns` para macOS |
 | `build-icon.js` | Genera los iconos |
@@ -71,7 +76,9 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 - **IPC:** cada canal nuevo va en dos sitios: `ipcMain.handle(...)` en `main.js` y un método en `preload.js`. Desde `app.js` se usa como `window.tnextloom.<metodo>()`.
 - **Grabaciones:** se guardan en `app.getPath('videos')/TnextLoom`, carpeta que se crea al arrancar. Los archivos son `TnextLoom-<fecha>.webm`, y los comentarios van en `<nombre>.comments.json` junto al video. Son datos personales: nunca los subas al repo.
 - **Captura:** `desktopCapturer` para pantallas y ventanas, `getUserMedia` para cámara y micrófono, y `MediaRecorder` con WebM. Los streams se combinan en `app.js`.
-- **Overlay:** `createOverlayWindow` en `main.js` abre una ventana transparente, siempre encima, que ignora el ratón. Se abre con `recording-started` y se cierra con `recording-stopped`.
+- **Burbuja y teleprompter:** `createBubbleWindow` y `createTeleprompterWindow` en `main.js`. Se abren con `recording-started` y se cierran con `recording-stopped`. La burbuja se graba con la pantalla; el teleprompter va marcado con `setContentProtection(true)` y no sale en el vídeo.
+- **FFmpeg:** `ffmpegPath` viene de `ffmpeg-static`. En la app instalada se usa `app.asar.unpacked` (ver `asarUnpack` en `package.json`). Lo usan `save-recording` (reparar la duración del WebM), `fix-recording` (igual, para grabaciones antiguas) y `export-video` (recorte y efectos).
+- **Efectos:** cada texto o dibujo se guarda con coordenadas de 0 a 1 y con hora de inicio y fin. En la exportación se convierte cada efecto en una imagen PNG y se superpone con `overlay` y `enable='between(t,…)'`.
 
 ---
 
@@ -79,8 +86,7 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 
 *(Anota aquí antes de empezar: agente, fecha, archivos y qué haces.)*
 
-- **Sin trabajo en curso.** No hay cambios sin commit.
-- **Sin orden aprobado.** Los pendientes de la sección 5 no tienen prioridad fijada por el usuario. Pregunta cuál quiere antes de empezar (regla 0).
+- **Sin trabajo en curso.** Lo de la sección 7 (grabación y editor) está escrito pero **sin commit** y **pendiente de prueba manual** con grabación real: la captura oculta (`setContentProtection`) y la burbuja sobre la pantalla no se han podido probar aquí.
 
 ---
 
@@ -88,7 +94,7 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 
 Huecos del código actual. **Ninguno está aprobado todavía:** pregunta antes de tocarlos.
 
-1. **Recorte de grabaciones (no implementado):** «Aplicar recorte» solo muestra un aviso y no modifica el archivo. Hace falta FFmpeg, que no está en las dependencias.
+1. **Recorte y efectos:** resuelto en la sección 7 (exportar con FFmpeg). Pendiente: los comentarios no se desplazan si se recorta el inicio del vídeo, y los efectos no se pueden editar una vez creados (solo cambiar tiempos o borrar).
 2. **Transcripción automática (no implementado):** el ajuste `settings-autotranscribe` solo escribe un `console.log`.
 3. **Cambiar carpeta de grabaciones (incompleto):** el botón solo cambia el campo de texto. Hace falta guardar la ruta y usarla al arrancar (`recordingsDir` en `main.js` se fija al iniciar).
 4. **Idioma (incompleto):** el selector `settings-language` está deshabilitado. Solo hay español.
@@ -124,6 +130,11 @@ npm run build:win  # instalador NSIS en dist/
 ---
 
 ## 7. Historial (lo último arriba)
+
+- **Grabación con burbuja y teleprompter, editor con efectos y exportación con FFmpeg** (Claude, 13/12/2026, aprobado por el usuario). Sin commit. Archivos: `src/main.js`, `src/preload.js`, `src/renderer/app.js`, `src/renderer/index.html`, `src/renderer/styles.css`, `src/renderer/overlay.html`, nuevo `src/renderer/teleprompter.html`, `package.json` (`asarUnpack`) y dependencia `ffmpeg-static`.
+  - Causas de los fallos anteriores: la burbuja nunca se abría (`createOverlayWindow` recibía `display` vacío), la ventana no se podía arrastrar (ignoraba el ratón), la cámara no entraba en el vídeo, la cuenta atrás se grababa y el WebM no tenía duración (no se podía buscar).
+  - Verificado: sintaxis de `main.js`, `preload.js` y `app.js`; exportación con FFmpeg de un vídeo de prueba (recorte, efecto visible solo entre 1 y 3 s, audio incluido); reparación de WebM con `-c copy`; la app arranca sin errores del proceso principal.
+  - Sin probar: captura de pantalla con la ventana oculta y la burbuja sobre el escritorio real. Hay que hacer una grabación de prueba.
 
 - **Referencia única** (Claude, 13/12/2026, pedido por el usuario): este archivo reúne todo lo necesario para continuar. El contenido técnico y de estado que estaba en `CLAUDE.md` se movió aquí; `CLAUDE.md` queda solo como puntero, porque Claude Code lo lee automáticamente.
 - **AGENT_SYNC.md creado** (Claude, 13/12/2026, pedido por el usuario): mismo formato que los otros proyectos, adaptado a TnextLoom. Commit `02b806b`.
