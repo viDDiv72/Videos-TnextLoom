@@ -3,6 +3,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const { spawn } = require('child_process');
+const { autoUpdater } = require('electron-updater');
 
 // FFmpeg empaquetado (ffmpeg-static). Dentro de app.asar no se puede ejecutar,
 // por eso en la app instalada se usa la copia de app.asar.unpacked.
@@ -21,6 +22,10 @@ let bubbleDisplayId = null;
 
 // Texto del teleprompter para la ventana que lo pide
 let teleprompterScript = '';
+
+// Actualizaciones: si hay una grabación en curso, el aviso espera a que termine
+let recordingActive = false;
+let pendingUpdate = null;
 
 const recordingsDir = path.join(app.getPath('videos'), 'TnextLoom');
 if (!fs.existsSync(recordingsDir)) {
@@ -200,8 +205,49 @@ function uniquePath(dir, baseName, ext) {
 
 // ---------- Arranque ----------
 
+// ---------- Actualizaciones automáticas (GitHub Releases) ----------
+
+async function askToRestart(info) {
+  const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'info',
+    buttons: ['Reiniciar ahora', 'Más tarde'],
+    defaultId: 0,
+    cancelId: 1,
+    title: 'Actualización lista',
+    message: `TnextLoom ${info.version} está descargada.`,
+    detail: 'Se instalará al reiniciar la app.'
+  });
+  if (response === 0) autoUpdater.quitAndInstall();
+}
+
+function setupAutoUpdate() {
+  // En desarrollo (npm start) no se comprueba nada
+  if (!app.isPackaged) return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on('error', (err) => {
+    console.warn('Error al comprobar actualizaciones:', err.message);
+  });
+
+  autoUpdater.on('update-downloaded', (info) => {
+    if (recordingActive) {
+      pendingUpdate = info; // se pregunta al terminar la grabación
+    } else {
+      askToRestart(info);
+    }
+  });
+
+  const check = () => autoUpdater.checkForUpdates().catch(() => {});
+  check();
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+
 app.whenReady().then(() => {
   createMainWindow();
+  setupAutoUpdate();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
@@ -402,6 +448,7 @@ ipcMain.handle('open-external', (e, url) => {
 });
 
 ipcMain.on('recording-started', (e, opts = {}) => {
+  recordingActive = true;
   // La ventana de TnextLoom no sale en la grabación
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setContentProtection(true);
 
@@ -415,7 +462,13 @@ ipcMain.on('recording-started', (e, opts = {}) => {
 });
 
 ipcMain.on('recording-stopped', () => {
+  recordingActive = false;
   closeBubble();
   closeTeleprompter();
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setContentProtection(false);
+  if (pendingUpdate) {
+    const info = pendingUpdate;
+    pendingUpdate = null;
+    askToRestart(info);
+  }
 });

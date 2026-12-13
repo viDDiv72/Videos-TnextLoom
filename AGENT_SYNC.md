@@ -131,6 +131,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Actualización automática y versión 1.1.0** (Claude, 13/12/2026, pedido por el usuario). `electron-updater` busca actualizaciones en GitHub Releases al arrancar (solo en la app instalada) y cada 6 h. Si hay una nueva, la descarga y pregunta si reiniciar; si hay una grabación en curso, pregunta al terminar. El instalador se llama `TnextLoom-Setup-<versión>.exe` (sin espacios, para que GitHub no lo renombre). Para publicar: `npx electron-builder --win --publish never`, y subir a una release estable `.exe`, `.exe.blockmap` y `latest.yml`. Las versiones anteriores a 1.1.0 no tienen este sistema y hay que instalar la 1.1.0 a mano una vez.
+
 - **Grabación con burbuja y teleprompter, editor con efectos y exportación con FFmpeg** (Claude, 13/12/2026, aprobado por el usuario). Sin commit. Archivos: `src/main.js`, `src/preload.js`, `src/renderer/app.js`, `src/renderer/index.html`, `src/renderer/styles.css`, `src/renderer/overlay.html`, nuevo `src/renderer/teleprompter.html`, `package.json` (`asarUnpack`) y dependencia `ffmpeg-static`.
   - Causas de los fallos anteriores: la burbuja nunca se abría (`createOverlayWindow` recibía `display` vacío), la ventana no se podía arrastrar (ignoraba el ratón), la cámara no entraba en el vídeo, la cuenta atrás se grababa y el WebM no tenía duración (no se podía buscar).
   - Verificado: sintaxis de `main.js`, `preload.js` y `app.js`; exportación con FFmpeg de un vídeo de prueba (recorte, efecto visible solo entre 1 y 3 s, audio incluido); reparación de WebM con `-c copy`; la app arranca sin errores del proceso principal.
