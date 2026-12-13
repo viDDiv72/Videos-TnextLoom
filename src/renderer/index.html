@@ -9,7 +9,7 @@
   <div id="app">
     <header class="topbar">
       <div class="logo">
-        <svg width="28" height="28" viewBox="0 0 28 28"><circle cx="14" cy="14" r="13" fill="#6366f1"/><path d="M11 8.5 L20 14 L11 19.5 Z" fill="white"/></svg>
+        <svg width="32" height="32" viewBox="0 0 512 512"><defs><linearGradient id="tnl-logo-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#6366f1"/><stop offset="1" stop-color="#06b6d4"/></linearGradient></defs><rect width="512" height="512" rx="120" fill="url(#tnl-logo-g)"/><path d="M190 146 L378 256 L190 366 Z" fill="#ffffff"/><rect x="116" y="402" width="280" height="18" rx="9" fill="#ffffff" opacity="0.45"/><circle cx="394" cy="118" r="36" fill="#ef4444"/></svg>
         <span>TnextLoom</span>
       </div>
       <nav class="tabs">
@@ -106,6 +106,14 @@
             </div>
 
             <div class="config-block">
+              <label>Fondo de la burbuja</label>
+              <select id="bubble-bg-mode">
+                <option value="none">Sin fondo (solo la cámara)</option>
+                <option value="blur">Difuminar el fondo</option>
+              </select>
+            </div>
+
+            <div class="config-block">
               <label class="checkbox-label">
                 <input type="checkbox" id="teleprompter-enable">
                 Mostrar teleprompter al grabar (no sale en el vídeo)
@@ -158,16 +166,19 @@
             <video id="editor-video" controls playsinline></video>
             <canvas id="annotation-canvas"></canvas>
             <div class="annotation-tools">
-              <button class="tool-btn active" data-tool="select" title="Ver y mover (sin dibujar)">⬚</button>
-              <button class="tool-btn" data-tool="arrow" title="Flecha">↗</button>
-              <button class="tool-btn" data-tool="rect" title="Cuadro">▭</button>
-              <button class="tool-btn" data-tool="text" title="Texto: escribe abajo y haz clic en el vídeo">T</button>
-              <button class="tool-btn" data-tool="pen" title="Dibujo libre">✎</button>
+              <button class="tool-btn active" data-tool="select" title="Ver y mover (arrastra los efectos)">⬚ Mover</button>
+              <button class="tool-btn" data-tool="text" title="Texto: escribe abajo y haz clic en el vídeo">T Texto</button>
+              <button class="tool-btn" data-tool="arrow" title="Flecha">↗ Flecha</button>
+              <button class="tool-btn" data-tool="rect" title="Resaltar con un cuadro">▭ Resaltar</button>
+              <button class="tool-btn" data-tool="ellipse" title="Rodear con un círculo">◯ Círculo</button>
+              <button class="tool-btn" data-tool="pen" title="Dibujo libre">✎ Dibujo</button>
+              <button class="tool-btn" data-tool="zoom" title="Lupa: amplía una zona en la esquina">🔍 Lupa</button>
               <input type="color" id="annotation-color" value="#ff4757" title="Color">
               <input type="text" id="text-content" placeholder="Texto a poner…" title="Texto para la herramienta T">
               <input type="number" id="annotation-duration" value="3" min="0.5" step="0.5" title="Segundos que dura cada efecto">
               <button class="tool-btn" id="btn-clear-annotations" title="Borrar todos los efectos">🗑</button>
             </div>
+            <div class="tool-hint" id="tool-hint"></div>
           </div>
 
           <div class="editor-timeline">
@@ -188,8 +199,10 @@
               </select>
               <button class="btn-secondary" id="btn-find-silences">Quitar silencios</button>
               <span class="spacer"></span>
+              <button class="btn-secondary" id="btn-undo" title="Deshacer (Ctrl+Z)">Deshacer</button>
               <button class="btn-primary" id="btn-export">Exportar vídeo</button>
             </div>
+            <p class="hint shortcuts">Atajos: Espacio reproducir · I / O inicio y fin de corte · ← → 1 s (Mayús 5 s) · Supr borrar efecto · Ctrl+Z deshacer · Esc herramienta Mover</p>
             <div class="timeline" id="timeline">
               <div class="timeline-track" id="timeline-track">
                 <div class="timeline-trim" id="timeline-trim"></div>
@@ -251,6 +264,8 @@
     </main>
   </div>
 
+  <script src="vendor/mediapipe/vision_bundle.js"></script>
+  <script src="bubble-bg.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

@@ -14,7 +14,14 @@ if (app.isPackaged) {
 
 // Tamaños compartidos. TELEPROMPTER_STRIP_DIP debe ser igual en app.js (se recorta de la grabación).
 const TELEPROMPTER_STRIP_DIP = 220;
-const BUBBLE_SIZE = 180;
+let bubbleSize = 180;
+const BUBBLE_MIN = 120;
+const BUBBLE_MAX = 400;
+const bubblePrefsPath = path.join(app.getPath('userData'), 'bubble.json');
+let lastBubbleView = null;
+let bubbleBg = { mode: 'none' };  // fondo: none | blur
+const FRAME_VERSION = 2;           // versión del cálculo del encuadre de la cara   // último encuadre de la cara, para que la grabación empiece igual
+let resizeTimer = null;
 const BUBBLE_MARGIN = 40;
 
 let mainWindow = null;
@@ -45,7 +52,7 @@ function createMainWindow() {
   // Tamaño grande que cabe en la pantalla, sin maximizar, para ver todas las opciones
   const area = screen.getPrimaryDisplay().workArea;
   const width = Math.min(1400, area.width - 40);
-  const height = Math.min(960, area.height - 40);
+  const height = Math.min(1100, area.height - 40);
   mainWindow = new BrowserWindow({
     width,
     height,
@@ -96,10 +103,41 @@ function saveBubblePosition() {
   bubbleOffset = { x: b.x - display.bounds.x, y: b.y - display.bounds.y };
 }
 
+function loadBubblePrefs() {
+  try {
+    const p = JSON.parse(fs.readFileSync(bubblePrefsPath, 'utf8'));
+    if (p.offset && p.displayId) { bubbleOffset = p.offset; bubbleDisplayId = String(p.displayId); }
+    if (p.size) bubbleSize = clamp(Math.round(p.size), BUBBLE_MIN, BUBBLE_MAX);
+    // El encuadre guardado solo vale con el cálculo actual (frameVersion)
+    if (p.view && p.frameVersion === FRAME_VERSION) lastBubbleView = p.view;
+    if (p.bg) bubbleBg = { mode: p.bg.mode === 'blur' ? 'blur' : 'none' };
+  } catch (err) {
+    // Sin ajustes guardados: la burbuja empieza en su posición por defecto
+  }
+}
+loadBubblePrefs();
+
+function saveBubblePrefs() {
+  try {
+    fs.mkdirSync(path.dirname(bubblePrefsPath), { recursive: true });
+    fs.writeFileSync(bubblePrefsPath, JSON.stringify({
+      offset: bubbleOffset, displayId: bubbleDisplayId, size: bubbleSize, view: lastBubbleView, frameVersion: FRAME_VERSION, bg: bubbleBg
+    }));
+  } catch (err) {
+    // No se pudo guardar: los ajustes valen para esta sesión
+  }
+}
+
+// Avisa a la ventana principal para que la vista previa use la nueva posición o tamaño
+function notifyBubblePrefs() {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bubble-prefs');
+}
+
 function closeBubble() {
   clearInterval(dragTimer);
   dragTimer = null;
   saveBubblePosition();
+  saveBubblePrefs();
   if (bubbleWindow && !bubbleWindow.isDestroyed()) bubbleWindow.close();
   bubbleWindow = null;
 }
@@ -112,9 +150,9 @@ function createBubbleWindow({ displayId, cameraId, idle = false }) {
 
   const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
   const minX = display.bounds.x;
-  const maxX = display.bounds.x + display.bounds.width - BUBBLE_SIZE;
+  const maxX = display.bounds.x + display.bounds.width - bubbleSize;
   const minY = display.bounds.y;
-  const maxY = display.bounds.y + display.bounds.height - reserve - BUBBLE_SIZE;
+  const maxY = display.bounds.y + display.bounds.height - reserve - bubbleSize;
 
   let x, y;
   if (bubbleOffset) {
@@ -129,8 +167,8 @@ function createBubbleWindow({ displayId, cameraId, idle = false }) {
 
   bubbleWindow = new BrowserWindow({
     x, y,
-    width: BUBBLE_SIZE,
-    height: BUBBLE_SIZE,
+    width: bubbleSize,
+    height: bubbleSize,
     frame: false,
     // Sin borde de Windows: así al mantener el ratón no se estira la ventana
     thickFrame: false,
@@ -154,11 +192,15 @@ function createBubbleWindow({ displayId, cameraId, idle = false }) {
   // Si alguna vez cambia de tamaño, vuelve al tamaño de la burbuja
   bubbleWindow.on('resize', () => {
     const [w, h] = bubbleWindow.getSize();
-    if (w !== BUBBLE_SIZE || h !== BUBBLE_SIZE) bubbleWindow.setSize(BUBBLE_SIZE, BUBBLE_SIZE);
+    if (w !== bubbleSize || h !== bubbleSize) bubbleWindow.setSize(bubbleSize, bubbleSize);
   });
 
   bubbleWindow.loadFile(path.join(__dirname, 'renderer', 'overlay.html'), {
-    query: { cam: cameraId || '', idle: idle ? '1' : '' }
+    query: {
+      cam: cameraId || '',
+      idle: idle ? '1' : '',
+      view: lastBubbleView ? JSON.stringify(lastBubbleView) : ''
+    }
   });
 }
 
@@ -180,9 +222,9 @@ function startBubbleDrag() {
     const c = screen.getCursorScreenPoint();
     const d = findDisplay(bubbleDisplayId);
     const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
-    const x = clamp(c.x - offX, d.bounds.x, d.bounds.x + d.bounds.width - BUBBLE_SIZE);
-    const y = clamp(c.y - offY, d.bounds.y, d.bounds.y + d.bounds.height - reserve - BUBBLE_SIZE);
-    bubbleWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: BUBBLE_SIZE, height: BUBBLE_SIZE });
+    const x = clamp(c.x - offX, d.bounds.x, d.bounds.x + d.bounds.width - bubbleSize);
+    const y = clamp(c.y - offY, d.bounds.y, d.bounds.y + d.bounds.height - reserve - bubbleSize);
+    bubbleWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: bubbleSize, height: bubbleSize });
   }, 16);
 }
 
@@ -190,6 +232,37 @@ function stopBubbleDrag() {
   clearInterval(dragTimer);
   dragTimer = null;
   saveBubblePosition();
+  saveBubblePrefs();
+  notifyBubblePrefs();
+}
+
+// Cambio de tamaño: se arrastra la esquina inferior derecha; la esquina superior izquierda queda fija
+function startBubbleResize() {
+  if (!bubbleWindow || bubbleWindow.isDestroyed()) return;
+  clearInterval(resizeTimer);
+  resizeTimer = setInterval(() => {
+    if (!bubbleWindow || bubbleWindow.isDestroyed()) {
+      clearInterval(resizeTimer);
+      resizeTimer = null;
+      return;
+    }
+    const c = screen.getCursorScreenPoint();
+    const b = bubbleWindow.getBounds();
+    const d = findDisplay(bubbleDisplayId);
+    const fit = Math.min(d.bounds.x + d.bounds.width - b.x, d.bounds.y + d.bounds.height - b.y);
+    const want = clamp(Math.round(Math.max(c.x - b.x, c.y - b.y)), BUBBLE_MIN, Math.min(BUBBLE_MAX, fit));
+    if (want !== bubbleSize) {
+      bubbleSize = want;
+      bubbleWindow.setBounds({ x: b.x, y: b.y, width: want, height: want });
+    }
+  }, 16);
+}
+
+function stopBubbleResize() {
+  clearInterval(resizeTimer);
+  resizeTimer = null;
+  saveBubblePrefs();
+  notifyBubblePrefs();
 }
 
 // ---------- Teleprompter ----------
@@ -444,15 +517,15 @@ ipcMain.handle('stage-layout', async (e, { sourceId, displayId }) => {
     bx = bDisp.bounds.x + bubbleOffset.x;
     by = bDisp.bounds.y + bubbleOffset.y;
   } else {
-    bx = bDisp.bounds.x + bDisp.bounds.width - BUBBLE_SIZE - BUBBLE_MARGIN;
-    by = bDisp.bounds.y + bDisp.bounds.height - BUBBLE_SIZE - BUBBLE_MARGIN;
+    bx = bDisp.bounds.x + bDisp.bounds.width - bubbleSize - BUBBLE_MARGIN;
+    by = bDisp.bounds.y + bDisp.bounds.height - bubbleSize - BUBBLE_MARGIN;
   }
   const display = { id: String(bDisp.id), x: bDisp.bounds.x, y: bDisp.bounds.y };
 
   if (sourceId && /^window:/.test(sourceId) && !g) {
     // No se conoce la posición de la ventana: el cliente calcula el tamaño con el vídeo
     return {
-      width: 0, height: 0, origin: { x: 0, y: 0 }, x: 0, y: 0, size: BUBBLE_SIZE,
+      width: 0, height: 0, origin: { x: 0, y: 0 }, x: 0, y: 0, size: bubbleSize,
       displayWidth: bDisp.bounds.width, displayHeight: bDisp.bounds.height,
       bubbleX: Math.round(bx - bDisp.bounds.x), bubbleY: Math.round(by - bDisp.bounds.y), display
     };
@@ -463,9 +536,9 @@ ipcMain.handle('stage-layout', async (e, { sourceId, displayId }) => {
       width: g.width,
       height: g.height,
       origin: { x: g.left, y: g.top },
-      x: Math.round(clamp(bx - g.left, 0, g.width - BUBBLE_SIZE)),
-      y: Math.round(clamp(by - g.top, 0, g.height - BUBBLE_SIZE)),
-      size: BUBBLE_SIZE,
+      x: Math.round(clamp(bx - g.left, 0, g.width - bubbleSize)),
+      y: Math.round(clamp(by - g.top, 0, g.height - bubbleSize)),
+      size: bubbleSize,
       display
     };
   }
@@ -474,9 +547,9 @@ ipcMain.handle('stage-layout', async (e, { sourceId, displayId }) => {
     width: screenDisp.bounds.width,
     height: screenDisp.bounds.height,
     origin: { x: screenDisp.bounds.x, y: screenDisp.bounds.y },
-    x: Math.round(clamp(bx - screenDisp.bounds.x, 0, screenDisp.bounds.width - BUBBLE_SIZE)),
-    y: Math.round(clamp(by - screenDisp.bounds.y, 0, screenDisp.bounds.height - BUBBLE_SIZE)),
-    size: BUBBLE_SIZE,
+    x: Math.round(clamp(bx - screenDisp.bounds.x, 0, screenDisp.bounds.width - bubbleSize)),
+    y: Math.round(clamp(by - screenDisp.bounds.y, 0, screenDisp.bounds.height - bubbleSize)),
+    size: bubbleSize,
     display
   };
 });
@@ -589,7 +662,7 @@ ipcMain.handle('detect-silences', async (e, { filePath, noiseDb = -35, minSec = 
   }
 });
 
-ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, cuts }) => {
+ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, zooms, cuts }) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tnextloom-'));
   try {
     const start = Math.max(0, trimStart ?? 0);
@@ -616,6 +689,9 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
     const valid = overlays
       .map(ov => ({ ...ov, s: mapTime(ov.start), e: mapTime(ov.end) }))
       .filter(ov => ov.e > ov.s + 0.01);
+    const lupas = (zooms || [])
+      .map(z => ({ ...z, s: mapTime(z.start), e: mapTime(z.end) }))
+      .filter(z => z.e > z.s + 0.01);
 
     const withAudio = /Audio:/.test(await probeInfo(sourcePath));
 
@@ -640,8 +716,22 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
     });
     chains.push(`${pieces.join('')}concat=n=${keeps.length}:v=1:a=${withAudio ? 1 : 0}[vcat]${withAudio ? '[acat]' : ''}`);
 
-    // Textos y dibujos encima, en su tramo ya recalculado
+    // Lupas: una copia del vídeo, recortada y ampliada en la esquina, solo en su tramo
     let last = '[vcat]';
+    if (lupas.length) {
+      chains.push(`[vcat]split=${lupas.length + 1}[vb]${lupas.map((_, i) => `[zc${i}]`).join('')}`);
+      lupas.forEach((z, i) => {
+        chains.push(`[zc${i}]crop=${z.crop.w}:${z.crop.h}:${z.crop.x}:${z.crop.y},scale=${z.panel.w}:${z.panel.h}[zs${i}]`);
+      });
+      last = '[vb]';
+      lupas.forEach((z, i) => {
+        const out = `[oz${i}]`;
+        chains.push(`${last}[zs${i}]overlay=${z.panel.x}:${z.panel.y}:enable='between(t,${z.s.toFixed(3)},${z.e.toFixed(3)})'${out}`);
+        last = out;
+      });
+    }
+
+    // Textos y dibujos encima, en su tramo ya recalculado
     valid.forEach((ov, i) => {
       const out = `[o${i}]`;
       chains.push(`${last}[${i + 1}:v]overlay=0:0:enable='between(t,${ov.s.toFixed(3)},${ov.e.toFixed(3)})'${out}`);
@@ -763,9 +853,9 @@ ipcMain.on('bubble-test', (e, { on, cameraId, displayId }) => {
 ipcMain.handle('bubble-layout', (e, displayId) => {
   const display = findDisplay(displayId);
   const sameDisplay = bubbleOffset && String(display.id) === String(bubbleDisplayId);
-  const x = sameDisplay ? bubbleOffset.x : display.bounds.width - BUBBLE_SIZE - BUBBLE_MARGIN;
-  const y = sameDisplay ? bubbleOffset.y : display.bounds.height - BUBBLE_SIZE - BUBBLE_MARGIN;
-  return { x, y, size: BUBBLE_SIZE, width: display.bounds.width, height: display.bounds.height };
+  const x = sameDisplay ? bubbleOffset.x : display.bounds.width - bubbleSize - BUBBLE_MARGIN;
+  const y = sameDisplay ? bubbleOffset.y : display.bounds.height - bubbleSize - BUBBLE_MARGIN;
+  return { x, y, size: bubbleSize, width: display.bounds.width, height: display.bounds.height };
 });
 
 // Arrastrar la burbuja en la vista previa: se guarda la posición y, si está abierta, se mueve
@@ -773,15 +863,15 @@ ipcMain.on('set-bubble-offset', (e, { displayId, x, y }) => {
   const display = findDisplay(displayId);
   bubbleDisplayId = String(display.id);
   bubbleOffset = {
-    x: clamp(Math.round(x), 0, display.bounds.width - BUBBLE_SIZE),
-    y: clamp(Math.round(y), 0, display.bounds.height - BUBBLE_SIZE)
+    x: clamp(Math.round(x), 0, display.bounds.width - bubbleSize),
+    y: clamp(Math.round(y), 0, display.bounds.height - bubbleSize)
   };
   if (bubbleWindow && !bubbleWindow.isDestroyed()) {
     bubbleWindow.setBounds({
       x: display.bounds.x + bubbleOffset.x,
       y: display.bounds.y + bubbleOffset.y,
-      width: BUBBLE_SIZE,
-      height: BUBBLE_SIZE
+      width: bubbleSize,
+      height: bubbleSize
     });
   }
 });
@@ -800,7 +890,19 @@ ipcMain.on('recording-state', (e, paused) => {
 // Encuadre de la cara que calcula la burbuja: se reenvía a la ventana principal
 // para que la grabación de ventanas use el mismo recorte que la burbuja
 ipcMain.on('bubble-view', (e, view) => {
+  lastBubbleView = view;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bubble-view', view);
+});
+ipcMain.handle('get-bubble-bg', () => bubbleBg);
+ipcMain.on('set-bubble-bg', (e, bg) => {
+  bubbleBg = { mode: bg && bg.mode === 'blur' ? 'blur' : 'none' };
+  saveBubblePrefs();
+  if (bubbleWindow && !bubbleWindow.isDestroyed()) bubbleWindow.webContents.send('bubble-bg', bubbleBg);
+  notifyBubblePrefs();
+});
+ipcMain.on('bubble-resize', (e, action) => {
+  if (action === 'start') startBubbleResize();
+  else stopBubbleResize();
 });
 ipcMain.on('bubble-drag', (e, action) => {
   if (action === 'start') startBubbleDrag();

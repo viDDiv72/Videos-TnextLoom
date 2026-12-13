@@ -32,6 +32,19 @@ contextBridge.exposeInMainWorld('tnextloom', {
   bubbleStop: () => ipcRenderer.send('bubble-stop'),
   bubbleStart: () => ipcRenderer.send('bubble-start'),
   bubbleDrag: (action) => ipcRenderer.send('bubble-drag', action),
+  bubbleResize: (action) => ipcRenderer.send('bubble-resize', action),
+  getBubbleBg: () => ipcRenderer.invoke('get-bubble-bg'),
+  setBubbleBg: (bg) => ipcRenderer.send('set-bubble-bg', bg),
+  onBubbleBg: (cb) => {
+    const listener = (_e, bg) => cb(bg);
+    ipcRenderer.on('bubble-bg', listener);
+    return () => ipcRenderer.removeListener('bubble-bg', listener);
+  },
+  onBubblePrefs: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('bubble-prefs', listener);
+    return () => ipcRenderer.removeListener('bubble-prefs', listener);
+  },
   bubbleView: (view) => ipcRenderer.send('bubble-view', view),
   onBubbleView: (cb) => {
     const listener = (_e, view) => cb(view);

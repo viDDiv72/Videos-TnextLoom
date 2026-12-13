@@ -131,6 +131,26 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Logo nuevo** (Claude, 13/12/2026). Degradado índigo-cian, triángulo de reproducción, barra de línea de tiempo y punto rojo de grabación. Cambiado en `assets/icon.svg`, `assets/icon-256.png`, `assets/icon-512.png`, `assets/icon.ico` (usado por el instalador) y en la cabecera de `src/renderer/index.html`. Sin commit todavía.
+- **Editor: más opciones** (Claude, 13/12/2026, puntos 1 a 4 aprobados por el usuario). Sin commit ni release todavía.
+  - Efectos creados: se cambian el texto, el tamaño (pequeño/normal/grande) y el color desde la lista, y se mueven arrastrándolos en la vista previa con la herramienta «Mover». Botón «Poner aquí» para empezar en el momento actual.
+  - Herramientas con nombre: Mover, Texto, Flecha, Resaltar, Círculo (nuevo), Dibujo y Lupa (nueva). Hay una pista con lo que hace cada una.
+  - Lupa: un recuadro del vídeo se ve ampliado en la esquina inferior derecha, solo en su tramo. En la exportación se hace con FFmpeg (`split`, `crop`, `scale`, `overlay` con `enable`), con un marco.
+  - Deshacer (botón y Ctrl+Z) para efectos, cortes y cambios de la lista. Hasta 50 pasos, borrados al abrir otra grabación.
+  - Atajos: Espacio, I/O para inicio y fin de corte, ← → (Mayús 5 s), Supr para borrar, Esc para la herramienta Mover.
+  - Probado: exportación con lupa, círculo y marco (fotograma comprobado), deshacer, y pantalla del editor. Sin probar: arrastrar efectos con el ratón, y los atajos con el teclado real.
+  - Mover efectos: con cualquier herramienta, un clic sobre un efecto existente lo mueve en vez de dibujar otro (probado con el ratón simulado: el círculo se movió y no se creó uno nuevo).
+  - Pendiente (puntos 5 y 6): comentarios que siguen a los cortes, plantillas de estilo.
+- **Burbuja: tamaño y ajustes guardados** (Claude, 13/12/2026). Sin commit ni release todavía.
+  - Tamaño: se cambia arrastrando la esquina inferior derecha de la burbuja (120–400 px). Probado con ratón real: 168 → 202 px.
+  - Los ajustes se guardan en `bubble.json` (en la carpeta de datos de la app): posición, tamaño y último encuadre de la cara. Al cerrar la prueba, se conservan para la grabación y para el próximo arranque. En desarrollo la carpeta es `%APPDATA%\Electron`; en la app instalada, `%APPDATA%\TnextLoom`.
+  - La vista previa se actualiza cuando se mueve o cambia el tamaño la burbuja (`bubble-prefs`).
+  - Fondo de la burbuja: solo «sin fondo» o «difuminado» (Grabar > «Fondo de la burbuja»). Se quitaron color e imagen por petición del usuario. La persona se separa con `vendor/segment/selfie_segmenter.tflite` (MediaPipe, 250 KB), usado por `src/renderer/bubble-bg.js`, que comparten la burbuja y la grabación de ventanas. En el modelo selfie, la categoría 0 es la persona.
+  - Ventana principal: 1100 px de alto como máximo (antes 960), y la pestaña Grabar puede desplazarse si la pantalla es baja. Así se ven todas las opciones, incluido el fondo.
+  - Vista previa de la fuente: vuelve a ocupar toda la columna izquierda (la columna de Grabar ya no fija la altura).
+  - Columnas de Grabar: la vista previa ocupa más ancho (1,6 frente a 1) para que la pantalla se vea más grande.
+  - Encuadre de la cara: la cara ocupa el cuadrado con 3 veces su tamaño (antes 2,2), para que se vea toda la cabeza. El encuadre guardado de versiones anteriores se descarta (`frameVersion` en `bubble.json`).
+  - Pendiente: la vista previa de la fuente no muestra el fondo.
 - **Ajustes y fuentes** (Claude, 13/12/2026). Sin commit ni release todavía.
   - Quitado el selector de idioma de Ajustes. Se mantienen la carpeta de grabaciones y «Acerca de» con «Buscar actualizaciones».
   - Las ventanas se listan una vez por nombre, y sin el contador «(1)» que pone WhatsApp en el título.

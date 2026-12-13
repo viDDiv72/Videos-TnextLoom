@@ -48,6 +48,21 @@
       transition: opacity 0.15s;
     }
     #bubble:hover #stop-btn { opacity: 1; }
+    /* Esquina para cambiar el tamaño (aparece al pasar el ratón) */
+    #resize-grip {
+      position: absolute;
+      right: 9%;
+      bottom: 9%;
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      border: 2px solid #fff;
+      background: #6366f1;
+      cursor: nwse-resize;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    #bubble:hover #resize-grip { opacity: 1; }
     #stop-btn span {
       width: 14px;
       height: 14px;
@@ -76,8 +91,10 @@
     <canvas id="bubble-canvas"></canvas>
     <video id="bubble-video" autoplay muted playsinline></video>
     <button id="stop-btn" title="Detener grabación"><span></span></button>
+    <div id="resize-grip" title="Arrastra para cambiar el tamaño"></div>
   </div>
   <script src="vendor/mediapipe/vision_bundle.js"></script>
+  <script src="bubble-bg.js"></script>
   <script>
     const params = new URLSearchParams(window.location.search);
     const cameraId = params.get('cam');
@@ -85,9 +102,20 @@
     const canvas = document.getElementById('bubble-canvas');
     const ctx = canvas.getContext('2d');
     const dpr = window.devicePixelRatio || 1;
-    const size = Math.round(window.innerWidth * dpr);
-    canvas.width = size;
-    canvas.height = size;
+    // Encuadre guardado (fracciones de la cámara): la burbuja empieza con el último ajuste
+    const initialView = (() => {
+      try { return JSON.parse(params.get('view') || 'null'); } catch (e) { return null; }
+    })();
+    let initialApplied = false;
+
+    // Fondo de la burbuja (difuminado, color o imagen), con los cambios en directo
+    let bg = { mode: 'none' };
+    function setBg(next) {
+      bg = next || { mode: 'none' };
+      if (bg.mode !== 'none') BubbleBg.load();
+    }
+    window.tnextloom.getBubbleBg().then(setBg);
+    window.tnextloom.onBubbleBg(setBg);
 
     // Encuadre automático: la cara detectada queda centrada y con el tamaño adecuado
     const FACE_HOLD_MS = 1500;   // sin cara durante este tiempo, vuelve al encuadre completo
@@ -152,7 +180,7 @@
       return {
         cx: box.originX + box.width / 2,
         cy: box.originY + box.height / 2,
-        side: Math.min(full, Math.max(box.width, box.height) * 2.2)
+        side: Math.min(full, Math.max(box.width, box.height) * 3)
       };
     }
 
@@ -180,7 +208,24 @@
 
     // Encuadre: se centra una vez en la cara y se queda fijo.
     // Solo vuelve a moverse si la cara se aleja del centro durante un rato.
+    // Aplica el encuadre guardado cuando ya se conoce el tamaño de la cámara
+    function applyInitialView() {
+      if (initialApplied) return;
+      initialApplied = true;
+      if (!initialView) return;
+      const vw = video.videoWidth;
+      const vh = video.videoHeight;
+      const side = initialView.fw * vw;
+      view = {
+        cx: (initialView.fx + initialView.fw / 2) * vw,
+        cy: (initialView.fy + initialView.fh / 2) * vh,
+        side
+      };
+      locked = true;
+    }
+
     function updateView(now) {
+      applyInitialView();
       if (!view) view = fullView();
       const hasFace = faceTarget && now - lastFaceAt < FACE_HOLD_MS;
       if (!hasFace) { outSince = null; return; }
@@ -204,7 +249,12 @@
 
     let lastViewSent = 0;
     function draw(now) {
-      const S = size;
+      // El tamaño de la ventana puede cambiar: el lienzo sigue su tamaño
+      const S = Math.round(window.innerWidth * dpr);
+      if (canvas.width !== S) {
+        canvas.width = S;
+        canvas.height = S;
+      }
       ctx.clearRect(0, 0, S, S);
       ctx.save();
       ctx.beginPath();
@@ -225,10 +275,15 @@
           lastViewSent = now;
           window.tnextloom.bubbleView({ fx: sx / vw, fy: sy / vh, fw: side / vw, fh: side / vh });
         }
-        // Espejo, como en la vista previa
-        ctx.translate(S, 0);
-        ctx.scale(-1, 1);
-        ctx.drawImage(video, sx, sy, side, side, 0, 0, S, S);
+        if (bg.mode !== 'none') {
+          // Con fondo: la persona sobre el fondo elegido (ya viene reflejada)
+          ctx.drawImage(BubbleBg.render(video, { sx, sy, side }, S, now, bg), 0, 0, S, S);
+        } else {
+          // Espejo, como en la vista previa
+          ctx.translate(S, 0);
+          ctx.scale(-1, 1);
+          ctx.drawImage(video, sx, sy, side, side, 0, 0, S, S);
+        }
       } else {
         ctx.fillStyle = '#111827';
         ctx.fillRect(0, 0, S, S);
@@ -259,7 +314,18 @@
       if (e.target === stopBtn || stopBtn.contains(e.target)) return;
       window.tnextloom.bubbleDrag('start');
     });
-    document.addEventListener('mouseup', () => window.tnextloom.bubbleDrag('stop'));
+    document.addEventListener('mouseup', () => {
+      window.tnextloom.bubbleDrag('stop');
+      window.tnextloom.bubbleResize('stop');
+    });
+
+    // Cambio de tamaño desde la esquina (no arrastra la burbuja)
+    const grip = document.getElementById('resize-grip');
+    grip.addEventListener('mousedown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      window.tnextloom.bubbleResize('start');
+    });
 
     stopBtn.addEventListener('click', (e) => {
       e.stopPropagation();

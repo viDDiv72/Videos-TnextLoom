@@ -520,6 +520,8 @@ async function startRecording() {
         });
       }
       state.bubbleCamStream = camStream;
+      state.bubbleBg = bubbleBgFromUi();
+      if (state.bubbleBg.mode !== 'none') BubbleBg.load();
       state.compositor = await startWindowCompositor(state.screenStream, camStream, layout);
       state.compositor.stream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
     } else if (state.screenStream && useTeleprompter) {
@@ -630,6 +632,7 @@ async function startWindowCompositor(winStream, camStream, layout) {
   canvas.width = vw;
   canvas.height = vh;
   const ctx = canvas.getContext('2d');
+  const bg = state.bubbleBg || { mode: 'none' };
   const draw = () => {
     ctx.drawImage(video, 0, 0, vw, vh);
     if (cam && cam.readyState >= 2) {
@@ -643,9 +646,16 @@ async function startWindowCompositor(winStream, camStream, layout) {
       ctx.beginPath();
       ctx.arc(bx + d / 2, by + d / 2, d / 2, 0, Math.PI * 2);
       ctx.clip();
-      ctx.translate(bx + d, by);
-      ctx.scale(-1, 1);
-      ctx.drawImage(cam, sxc, syc, swc, shc, 0, 0, d, d);
+      if (bg.mode !== 'none') {
+        // Persona sobre el fondo elegido (ya viene reflejada)
+        const side = Math.min(swc, shc);
+        const frame = BubbleBg.render(cam, { sx: sxc, sy: syc, side }, Math.round(d), performance.now(), bg);
+        ctx.drawImage(frame, bx, by, d, d);
+      } else {
+        ctx.translate(bx + d, by);
+        ctx.scale(-1, 1);
+        ctx.drawImage(cam, sxc, syc, swc, shc, 0, 0, d, d);
+      }
       ctx.restore();
     }
     if (cam) {
@@ -795,6 +805,17 @@ $('#btn-cancel-recording').addEventListener('click', cancelRecording);
 // Encuadre de la cara de la burbuja (lo calcula la burbuja, en fracciones de la cámara)
 window.tnextloom.onBubbleView((view) => { state.bubbleView = view; });
 
+// Fondo de la burbuja (sin fondo o difuminado): se elige aquí y se guarda
+function bubbleBgFromUi() {
+  return { mode: $('#bubble-bg-mode').value === 'blur' ? 'blur' : 'none' };
+}
+window.tnextloom.getBubbleBg().then((bg) => {
+  $('#bubble-bg-mode').value = bg.mode === 'blur' ? 'blur' : 'none';
+});
+$('#bubble-bg-mode').addEventListener('change', () => {
+  window.tnextloom.setBubbleBg(bubbleBgFromUi());
+});
+
 // Atajos y botón de la burbuja (funcionan aunque la ventana esté minimizada)
 window.tnextloom.onShortcut((action) => {
   if (action === 'start') {
@@ -885,6 +906,7 @@ $('#btn-goto-library').addEventListener('click', () => showTab('library'));
 function openEditor(recording) {
   state.currentVideoFile = recording;
   state.effects = [];
+  history.stack = [];
   state.comments = [];
   state.trimStart = null;
   state.trimEnd = null;
@@ -949,6 +971,150 @@ function drawArrow(ctx, x, y, x2, y2, lw) {
   ctx.fill();
 }
 
+// ---------- Editor: deshacer, lupa, arrastre y atajos ----------
+const history = { stack: [] };
+
+// Guarda el estado de efectos y cortes antes de cambiarlo, para poder deshacer
+function snapshot() {
+  history.stack.push(JSON.stringify({ effects: state.effects, cuts: state.cuts }));
+  if (history.stack.length > 50) history.stack.shift();
+}
+
+function undo() {
+  const last = history.stack.pop();
+  if (!last) return;
+  const data = JSON.parse(last);
+  state.effects = data.effects;
+  state.cuts = data.cuts;
+  if (editor.selectedId && !state.effects.some(f => f.id === editor.selectedId)) editor.selectedId = null;
+  renderEffects();
+  renderCuts();
+  renderTimeline();
+}
+
+// Lupa: el recuadro elegido se ve ampliado en la esquina inferior derecha.
+// Devuelve el recorte del vídeo y el lugar donde se ve, en píxeles del vídeo.
+function zoomGeometry(fx, vw, vh) {
+  const x0 = Math.min(fx.x, fx.x2);
+  const x1 = Math.max(fx.x, fx.x2);
+  const y0 = Math.min(fx.y, fx.y2);
+  const y1 = Math.max(fx.y, fx.y2);
+  const cw = Math.max(2, Math.round((x1 - x0) * vw / 2) * 2);
+  const ch = Math.max(2, Math.round((y1 - y0) * vh / 2) * 2);
+  const cx = Math.max(0, Math.min(vw - cw, Math.round(x0 * vw / 2) * 2));
+  const cy = Math.max(0, Math.min(vh - ch, Math.round(y0 * vh / 2) * 2));
+  const pw = Math.round(vw * 0.34 / 2) * 2;
+  const ph = Math.round(pw * ch / cw / 2) * 2;
+  const margin = Math.round(vw * 0.03);
+  return {
+    crop: { x: cx, y: cy, w: cw, h: ch },
+    panel: { x: vw - pw - margin, y: vh - ph - margin, w: pw, h: ph }
+  };
+}
+
+// Dibuja la lupa en la vista previa (el vídeo se ve ampliado dentro del recuadro)
+function drawZoomPanel(ctx, fx, vw, vh, video, scale) {
+  const g = zoomGeometry(fx, vw, vh);
+  ctx.drawImage(video, g.crop.x, g.crop.y, g.crop.w, g.crop.h,
+    g.panel.x * scale, g.panel.y * scale, g.panel.w * scale, g.panel.h * scale);
+  drawEffect(ctx, {
+    tool: 'rect', color: fx.color,
+    x: g.panel.x / vw, y: g.panel.y / vh,
+    x2: (g.panel.x + g.panel.w) / vw, y2: (g.panel.y + g.panel.h) / vh
+  }, ctx.canvas.width, ctx.canvas.height);
+}
+
+// Caja que ocupa un efecto, en fracciones del vídeo (para saber sobre qué se hace clic)
+function effectBox(fx, w, h) {
+  if (fx.tool === 'pen' && fx.points && fx.points.length) {
+    const xs = fx.points.map(p => p.x);
+    const ys = fx.points.map(p => p.y);
+    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
+  }
+  if (fx.tool === 'text') {
+    const size = Math.round(h * 0.05 * (fx.size || 1));
+    const c = document.createElement('canvas').getContext('2d');
+    c.font = `bold ${size}px "Segoe UI", system-ui, sans-serif`;
+    const pad = size * 0.3;
+    const tw = c.measureText(fx.text).width;
+    return { x0: fx.x, y0: fx.y, x1: fx.x + (tw + pad * 2) / w, y1: fx.y + (size + pad * 2) / h };
+  }
+  return {
+    x0: Math.min(fx.x, fx.x2), y0: Math.min(fx.y, fx.y2),
+    x1: Math.max(fx.x, fx.x2), y1: Math.max(fx.y, fx.y2)
+  };
+}
+
+// Efecto activo en ese momento bajo el punto (el último dibujado gana)
+function effectAt(pos, t, w, h) {
+  const hits = state.effects.filter(fx => t >= fx.start && t <= fx.end);
+  for (let i = hits.length - 1; i >= 0; i--) {
+    const b = effectBox(hits[i], w, h);
+    const m = 0.01;
+    if (pos.x >= b.x0 - m && pos.x <= b.x1 + m && pos.y >= b.y0 - m && pos.y <= b.y1 + m) return hits[i];
+  }
+  return null;
+}
+
+// Efecto bajo el ratón en la vista previa (con cualquier herramienta), o null
+function hitEffect(e) {
+  if (!fitCanvas()) return null;
+  const canvas = $('#annotation-canvas');
+  const r = canvas.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return null;
+  const pos = canvasPos(e);
+  const fx = effectAt(pos, $('#editor-video').currentTime, canvas.width, canvas.height);
+  return fx ? { fx, pos } : null;
+}
+
+// Mueve un efecto desde su posición original, sin acumular errores
+function moveEffect(fx, dx, dy, orig) {
+  fx.x = orig.x + dx;
+  fx.y = orig.y + dy;
+  if (orig.x2 !== undefined) {
+    fx.x2 = orig.x2 + dx;
+    fx.y2 = orig.y2 + dy;
+  }
+  if (orig.points) fx.points = orig.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
+}
+
+function deleteEffect(id) {
+  snapshot();
+  state.effects = state.effects.filter(f => f.id !== id);
+  if (editor.selectedId === id) editor.selectedId = null;
+  renderEffects();
+  renderTimeline();
+}
+
+function setTool(name) {
+  const btn = $(`.tool-btn[data-tool="${name}"]`);
+  if (btn) btn.click();
+}
+
+const TOOL_HINTS = {
+  select: 'Ver y mover: arrastra un efecto para cambiar su sitio.',  // el resto de herramientas también mueven un efecto si haces clic sobre él
+  arrow: 'Flecha: arrastra sobre el vídeo.',
+  rect: 'Resaltar: arrastra para marcar un cuadro.',
+  ellipse: 'Círculo: arrastra para rodear algo.',
+  pen: 'Dibujo libre: mantén el ratón pulsado y dibuja.',
+  text: 'Texto: escribe el texto abajo y haz clic en el vídeo.',
+  zoom: 'Lupa: arrastra sobre la zona que quieres ampliar. Se ve en la esquina inferior derecha.'
+};
+
+function updateToolHint() {
+  const hint = $('#tool-hint');
+  if (hint) hint.textContent = TOOL_HINTS[editor.tool] || '';
+}
+
+function numberInput(v) {
+  const i = document.createElement('input');
+  i.type = 'number';
+  i.step = '0.1';
+  i.min = '0';
+  i.value = v.toFixed(1);
+  return i;
+}
+
 // Dibuja un efecto. Las coordenadas van de 0 a 1 para que sirvan tanto en la
 // vista previa como en el vídeo exportado (w y h son el tamaño del lienzo).
 function drawEffect(ctx, fx, w, h) {
@@ -959,11 +1125,23 @@ function drawEffect(ctx, fx, w, h) {
   ctx.lineJoin = 'round';
   const lw = Math.max(2, h * 0.006);
   ctx.lineWidth = lw;
+  if (fx.tool === 'zoom') ctx.setLineDash([lw * 3, lw * 2]);
 
   const x = fx.x * w;
   const y = fx.y * h;
 
   if (fx.tool === 'rect') {
+    const x2 = fx.x2 * w;
+    const y2 = fx.y2 * h;
+    ctx.strokeRect(Math.min(x, x2), Math.min(y, y2), Math.abs(x2 - x), Math.abs(y2 - y));
+  } else if (fx.tool === 'ellipse') {
+    const x2 = fx.x2 * w;
+    const y2 = fx.y2 * h;
+    ctx.beginPath();
+    ctx.ellipse((x + x2) / 2, (y + y2) / 2, Math.abs(x2 - x) / 2, Math.abs(y2 - y) / 2, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (fx.tool === 'zoom') {
+    // Zona que se amplía (la lupa se ve aparte, en la esquina)
     const x2 = fx.x2 * w;
     const y2 = fx.y2 * h;
     ctx.strokeRect(Math.min(x, x2), Math.min(y, y2), Math.abs(x2 - x), Math.abs(y2 - y));
@@ -974,7 +1152,7 @@ function drawEffect(ctx, fx, w, h) {
     fx.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x * w, p.y * h) : ctx.lineTo(p.x * w, p.y * h)));
     ctx.stroke();
   } else if (fx.tool === 'text') {
-    const size = Math.round(h * 0.05);
+    const size = Math.round(h * 0.05 * (fx.size || 1));
     ctx.font = `bold ${size}px "Segoe UI", system-ui, sans-serif`;
     ctx.textBaseline = 'top';
     const pad = size * 0.3;
@@ -1027,9 +1205,14 @@ function renderPreview() {
   const canvas = $('#annotation-canvas');
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  const t = $('#editor-video').currentTime;
+  const video = $('#editor-video');
+  const t = video.currentTime;
+  const vw = video.videoWidth || 1;
+  const vh = video.videoHeight || 1;
   state.effects.forEach(fx => {
-    if (t >= fx.start && t <= fx.end) drawEffect(ctx, fx, canvas.width, canvas.height);
+    if (t < fx.start || t > fx.end) return;
+    if (fx.tool === 'zoom') drawZoomPanel(ctx, fx, vw, vh, video, canvas.width / vw);
+    else drawEffect(ctx, fx, canvas.width, canvas.height);
   });
   if (editor.drawing) drawEffect(ctx, editor.drawing, canvas.width, canvas.height);
 }
@@ -1069,6 +1252,7 @@ function canvasPos(e) {
 }
 
 function addEffect(fx) {
+  snapshot();
   fx.id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   state.effects.push(fx);
   editor.selectedId = fx.id;
@@ -1085,7 +1269,7 @@ function selectEffect(id) {
 }
 
 function describeEffect(fx) {
-  const names = { text: 'Texto', arrow: 'Flecha', rect: 'Cuadro', pen: 'Dibujo' };
+  const names = { text: 'Texto', arrow: 'Flecha', rect: 'Resaltado', ellipse: 'Círculo', pen: 'Dibujo', zoom: 'Lupa' };
   return fx.tool === 'text' ? `Texto: ${fx.text}` : names[fx.tool];
 }
 
@@ -1102,11 +1286,13 @@ function setupEditorOnce() {
       btn.classList.add('active');
       editor.tool = btn.dataset.tool;
       canvas.style.pointerEvents = editor.tool === 'select' ? 'none' : 'auto';
+      updateToolHint();
     });
   });
 
   $('#btn-clear-annotations').addEventListener('click', () => {
     if (state.effects.length && confirm('¿Borrar todos los textos y efectos?')) {
+      snapshot();
       state.effects = [];
       editor.selectedId = null;
       renderEffects();
@@ -1116,6 +1302,8 @@ function setupEditorOnce() {
 
   canvas.addEventListener('mousedown', (e) => {
     if (editor.tool === 'select') return;
+    // Sobre un efecto existente se mueve, no se dibuja uno nuevo
+    if (hitEffect(e)) return;
     const pos = canvasPos(e);
     const t = video.currentTime;
     const dur = Math.max(0.5, Number($('#annotation-duration').value) || 3);
@@ -1166,6 +1354,83 @@ function setupEditorOnce() {
     video.currentTime = clamp01((e.clientX - r.left) / r.width) * dur;
   });
 
+  // Botones de la barra: deshacer
+  $('#btn-undo').addEventListener('click', undo);
+
+  // Pista de la herramienta activa
+  updateToolHint();
+
+  // Arrastrar un efecto con «Ver y mover» (el vídeo sigue funcionando en el resto)
+  const wrap = $('.editor-video');
+  wrap.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const hit = hitEffect(e);
+    if (!hit) return;
+    const { fx, pos } = hit;
+    e.preventDefault();
+    e.stopPropagation();
+    editor.selectedId = fx.id;
+    snapshot();
+    editor.move = { fx, start: pos, orig: JSON.parse(JSON.stringify(fx)), moved: false };
+    renderEffects();
+  });
+  window.addEventListener('mousemove', (e) => {
+    const mv = editor.move;
+    if (!mv) return;
+    const pos = canvasPos(e);
+    const dx = pos.x - mv.start.x;
+    const dy = pos.y - mv.start.y;
+    if (Math.abs(dx) + Math.abs(dy) > 0.002) mv.moved = true;
+    moveEffect(mv.fx, dx, dy, mv.orig);
+  });
+  window.addEventListener('mouseup', () => {
+    const mv = editor.move;
+    if (!mv) return;
+    editor.move = null;
+    if (mv.moved) {
+      editor.justMoved = true;
+      renderEffects();
+    }
+  });
+  // Tras arrastrar, el clic de soltar no debe pausar o reproducir el vídeo
+  wrap.addEventListener('click', (e) => {
+    if (!editor.justMoved) return;
+    editor.justMoved = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+
+  // Atajos de teclado en el editor (no mientras se escribe en un campo)
+  document.addEventListener('keydown', (e) => {
+    if ($('#editor-layout').classList.contains('hidden') || !$('#tab-editor').classList.contains('active')) return;
+    const tag = document.activeElement ? document.activeElement.tagName : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && key === 'z') {
+      e.preventDefault();
+      undo();
+      return;
+    }
+    if (e.key === ' ') {
+      e.preventDefault();
+      if (video.paused) video.play(); else video.pause();
+    } else if (key === 'i') {
+      $('#btn-cut-start').click();
+    } else if (key === 'o') {
+      $('#btn-cut-end').click();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      const step = e.shiftKey ? 5 : 1;
+      const delta = e.key === 'ArrowLeft' ? -step : step;
+      video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
+    } else if (e.key === 'Delete' && editor.selectedId) {
+      deleteEffect(editor.selectedId);
+    } else if (e.key === 'Escape') {
+      editor.drawing = null;
+      setTool('select');
+    }
+  });
+
   startPreviewLoop();
 }
 
@@ -1191,32 +1456,32 @@ function renderEffects() {
     const del = document.createElement('button');
     del.textContent = '✕';
     del.title = 'Borrar';
-    del.onclick = () => {
-      state.effects = state.effects.filter(f => f.id !== fx.id);
-      if (editor.selectedId === fx.id) editor.selectedId = null;
+    del.onclick = () => deleteEffect(fx.id);
+    head.append(name, del);
+
+    // Tiempos: desde cuándo y hasta cuándo se ve
+    const times = document.createElement('div');
+    times.className = 'effect-times';
+    const startIn = numberInput(fx.start);
+    const endIn = numberInput(fx.end);
+    const nowBtn = document.createElement('button');
+    nowBtn.className = 'effect-btn';
+    nowBtn.textContent = 'Poner aquí';
+    nowBtn.title = 'Empieza en el momento actual, con la misma duración';
+    nowBtn.onclick = () => {
+      snapshot();
+      const d = fx.end - fx.start;
+      fx.start = $('#editor-video').currentTime;
+      fx.end = fx.start + d;
       renderEffects();
       renderTimeline();
     };
-    head.appendChild(name);
-    head.appendChild(del);
-
-    const times = document.createElement('div');
-    times.className = 'effect-times';
-    const startIn = document.createElement('input');
-    startIn.type = 'number';
-    startIn.step = '0.1';
-    startIn.min = '0';
-    startIn.value = fx.start.toFixed(1);
-    const endIn = document.createElement('input');
-    endIn.type = 'number';
-    endIn.step = '0.1';
-    endIn.min = '0';
-    endIn.value = fx.end.toFixed(1);
-    times.append('Desde ', startIn, ' s  hasta ', endIn, ' s');
+    times.append('Desde ', startIn, ' s  hasta ', endIn, ' s ', nowBtn);
 
     startIn.addEventListener('change', () => {
       const v = Number(startIn.value);
       if (!Number.isFinite(v) || v < 0) return renderEffects();
+      snapshot();
       fx.start = v;
       if (fx.end <= fx.start) fx.end = fx.start + 0.5;
       renderEffects();
@@ -1225,13 +1490,51 @@ function renderEffects() {
     endIn.addEventListener('change', () => {
       const v = Number(endIn.value);
       if (!Number.isFinite(v) || v <= fx.start) return renderEffects();
+      snapshot();
       fx.end = v;
       renderEffects();
       renderTimeline();
     });
 
-    item.appendChild(head);
-    item.appendChild(times);
+    // Aspecto: texto, tamaño y color
+    const style = document.createElement('div');
+    style.className = 'effect-times';
+    if (fx.tool === 'text') {
+      const txt = document.createElement('input');
+      txt.type = 'text';
+      txt.className = 'effect-input-text';
+      txt.value = fx.text;
+      txt.addEventListener('change', () => {
+        const v = txt.value.trim();
+        if (!v) return renderEffects();
+        snapshot();
+        fx.text = v;
+        renderEffects();
+      });
+      const size = document.createElement('select');
+      [['0.8', 'Pequeño'], ['1', 'Normal'], ['1.4', 'Grande']].forEach(([v, label]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = label;
+        if (String(fx.size || 1) === v) o.selected = true;
+        size.appendChild(o);
+      });
+      size.addEventListener('change', () => {
+        snapshot();
+        fx.size = Number(size.value);
+      });
+      style.append('Texto ', txt, ' ', size);
+    }
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.value = fx.color;
+    color.addEventListener('change', () => {
+      snapshot();
+      fx.color = color.value;
+    });
+    style.append(' Color ', color);
+
+    item.append(head, times, style);
     list.appendChild(item);
   });
 }
@@ -1333,6 +1636,7 @@ $('#btn-trim-reset').addEventListener('click', () => {
 // ---------- Editor: cortes del medio ----------
 function addCut(start, end) {
   if (!(end > start)) return;
+  snapshot();
   state.cuts.push({ start, end });
   state.cuts.sort((a, b) => a.start - b.start);
   renderCuts();
@@ -1354,6 +1658,7 @@ function renderCuts() {
     del.className = 'btn-secondary';
     del.textContent = 'Borrar';
     del.onclick = () => {
+      snapshot();
       state.cuts.splice(i, 1);
       renderCuts();
       renderTimeline();
@@ -1388,6 +1693,7 @@ $('#btn-cut-end').addEventListener('click', () => {
 });
 
 $('#btn-clear-cuts').addEventListener('click', () => {
+  snapshot();
   state.cuts = [];
   state.cutStart = null;
   renderCuts();
@@ -1471,11 +1777,26 @@ async function exportVideo() {
   btn.disabled = true;
   showStatus('Preparando textos y efectos…', 0);
 
-  const overlays = state.effects.map(fx => ({
-    start: fx.start,
-    end: fx.end,
-    dataUrl: renderEffectPng(fx, vw, vh)
-  }));
+  // Lupas: el vídeo ampliado se hace en la exportación; su marco es un recuadro normal
+  const overlays = [];
+  const zooms = [];
+  state.effects.forEach(fx => {
+    if (fx.tool === 'zoom') {
+      const g = zoomGeometry(fx, vw, vh);
+      zooms.push({ start: fx.start, end: fx.end, crop: g.crop, panel: g.panel });
+      overlays.push({
+        start: fx.start,
+        end: fx.end,
+        dataUrl: renderEffectPng({
+          tool: 'rect', color: fx.color,
+          x: g.panel.x / vw, y: g.panel.y / vh,
+          x2: (g.panel.x + g.panel.w) / vw, y2: (g.panel.y + g.panel.h) / vh
+        }, vw, vh)
+      });
+    } else {
+      overlays.push({ start: fx.start, end: fx.end, dataUrl: renderEffectPng(fx, vw, vh) });
+    }
+  });
 
   const unsubscribe = window.tnextloom.onExportProgress((pct) => {
     showStatus(`Exportando… ${pct}%`, pct);
@@ -1489,6 +1810,7 @@ async function exportVideo() {
       trimStart: start,
       trimEnd: end,
       overlays,
+      zooms,
       cuts: state.cuts.map(c => ({ start: c.start, end: c.end }))
     });
     if (res.success) {

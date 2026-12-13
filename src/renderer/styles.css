@@ -59,7 +59,7 @@ body {
 .tab-panel.active { display: block; }
 
 /* Record tab */
-.record-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; height: calc(100vh - 120px); }
+.record-layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 32px; align-items: stretch; }
 
 .record-preview, .record-config {
   background: var(--bg-panel);
@@ -188,9 +188,16 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--primary)
   background: rgba(0,0,0,0.7); padding: 6px; border-radius: 8px;
 }
 .tool-btn {
-  width: 32px; height: 32px; background: transparent; border: none;
-  color: var(--text); font-size: 16px; cursor: pointer; border-radius: 6px;
+  height: 34px; padding: 0 10px; background: transparent; border: none;
+  color: var(--text); font-size: 13px; cursor: pointer; border-radius: 6px; white-space: nowrap;
 }
+.tool-hint {
+  position: absolute; top: 58px; left: 12px; max-width: 70%; background: rgba(0,0,0,0.7);
+  color: #fff; font-size: 13px; padding: 6px 10px; border-radius: 6px; pointer-events: none;
+}
+.hint.shortcuts { font-size: 12px; }
+.effect-btn { font-size: 12px !important; color: var(--primary) !important; }
+.effect-input-text { width: 140px; padding: 4px 6px; background: var(--bg-panel); border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
 .tool-btn:hover, .tool-btn.active { background: var(--primary); }
 
 .editor-timeline {
