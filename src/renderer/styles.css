@@ -305,3 +305,6 @@ textarea:focus { border-color: var(--primary); }
 ::-webkit-scrollbar { width: 8px; }
 ::-webkit-scrollbar-track { background: var(--bg); }
 ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 4px; }
+
+.timeline-mark.in-cut { opacity: 0.35; }
+.comment-time.in-cut { color: #f59e0b; }

@@ -140,7 +140,8 @@ npm run build:win  # instalador NSIS en dist/
   - Atajos: Espacio, I/O para inicio y fin de corte, ← → (Mayús 5 s), Supr para borrar, Esc para la herramienta Mover.
   - Probado: exportación con lupa, círculo y marco (fotograma comprobado), deshacer, y pantalla del editor. Sin probar: arrastrar efectos con el ratón, y los atajos con el teclado real.
   - Mover efectos: con cualquier herramienta, un clic sobre un efecto existente lo mueve en vez de dibujar otro (probado con el ratón simulado: el círculo se movió y no se creó uno nuevo).
-  - Pendiente (puntos 5 y 6): comentarios que siguen a los cortes, plantillas de estilo.
+  - Comentarios y cortes (punto 5): el comentario conserva su momento original. La lista muestra el tiempo en el vídeo final; si cae en un corte, aparece como «no sale» y su marca se atenúa. Los comentarios no se exportan dentro del vídeo; son notas. Probado con clip de prueba: comentario en 5 s con corte 2–4 s pasa a 3 s en el vídeo final.
+  - Estilos rápidos (punto 6): lista Aviso / Título / Nota / Éxito. Cambia color y tamaño del siguiente texto. Probado.
 - **Burbuja: tamaño y ajustes guardados** (Claude, 13/12/2026). Sin commit ni release todavía.
   - Tamaño: se cambia arrastrando la esquina inferior derecha de la burbuja (120–400 px). Probado con ratón real: 168 → 202 px.
   - Los ajustes se guardan en `bubble.json` (en la carpeta de datos de la app): posición, tamaño y último encuadre de la cara. Al cerrar la prueba, se conservan para la grabación y para el próximo arranque. En desarrollo la carpeta es `%APPDATA%\Electron`; en la app instalada, `%APPDATA%\TnextLoom`.

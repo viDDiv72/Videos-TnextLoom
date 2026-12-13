@@ -1315,7 +1315,7 @@ function setupEditorOnce() {
         alert('Escribe primero el texto en la casilla de arriba.');
         return;
       }
-      addEffect({ tool: 'text', text, color, x: pos.x, y: pos.y, start: t, end: t + dur });
+      addEffect({ tool: 'text', text, color, size: editor.textSize || 1, x: pos.x, y: pos.y, start: t, end: t + dur });
       return;
     }
 
@@ -1555,6 +1555,7 @@ function updateTrimInfo() {
 }
 
 function renderTimeline() {
+  renderComments();
   const video = $('#editor-video');
   const dur = video.duration;
   const track = $('#timeline-track');
@@ -1604,6 +1605,10 @@ function renderTimeline() {
     mark.className = 'timeline-mark';
     mark.style.left = pct(c.time) + '%';
     mark.title = `${formatTime(c.time)} · ${c.text}`;
+    if (editedTime(c.time) === null) {
+      mark.classList.add('in-cut');
+      mark.title += ' (en un corte, no sale)';
+    }
     track.appendChild(mark);
   });
 
@@ -1644,6 +1649,7 @@ function addCut(start, end) {
 }
 
 function renderCuts() {
+  renderComments();
   const list = $('#cuts-list');
   list.innerHTML = '';
   if (state.cuts.length === 0) {
@@ -1843,6 +1849,45 @@ async function saveComments() {
   await window.tnextloom.writeFileJson(commentsFile, state.comments);
 }
 
+// Tramos que salen en el vídeo final (mismo cálculo que la exportación)
+function keptRanges() {
+  const dur = $('#editor-video').duration || 0;
+  const start = state.trimStart ?? 0;
+  const end = state.trimEnd ?? dur;
+  const keeps = [];
+  let cursor = start;
+  [...state.cuts].sort((a, b) => a.start - b.start).forEach(c => {
+    if (c.start > cursor) keeps.push({ start: cursor, end: Math.min(c.start, end) });
+    cursor = Math.max(cursor, c.end);
+  });
+  if (end > cursor) keeps.push({ start: cursor, end });
+  return keeps.filter(k => k.end > k.start);
+}
+
+// Segundo del vídeo final para un segundo del original; null si cae en un corte o fuera del recorte
+function editedTime(t) {
+  let sum = 0;
+  for (const k of keptRanges()) {
+    if (t >= k.start && t <= k.end) return sum + (t - k.start);
+    sum += k.end - k.start;
+  }
+  return null;
+}
+
+// Estilos rápidos: color y tamaño del texto (los dibujos usan solo el color)
+const STYLE_PRESETS = {
+  aviso: { color: '#ff4757', size: 1.4 },
+  titulo: { color: '#ffffff', size: 1.4 },
+  nota: { color: '#facc15', size: 1 },
+  exito: { color: '#22c55e', size: 1 }
+};
+$('#annotation-style').addEventListener('change', (e) => {
+  const p = STYLE_PRESETS[e.target.value];
+  if (!p) return;
+  $('#annotation-color').value = p.color;
+  editor.textSize = p.size;
+});
+
 function renderComments() {
   const list = $('#comments-list');
   list.innerHTML = '';
@@ -1853,7 +1898,15 @@ function renderComments() {
       item.className = 'comment-item';
       const time = document.createElement('div');
       time.className = 'comment-time';
-      time.textContent = formatTime(c.time);
+      const et = editedTime(c.time);
+      if (et === null) {
+        time.textContent = formatTime(c.time) + ' · no sale en el vídeo final (está en un corte)';
+        time.classList.add('in-cut');
+      } else if (Math.abs(et - c.time) < 0.05) {
+        time.textContent = formatTime(et);
+      } else {
+        time.textContent = formatTime(et) + ' en el vídeo final · original ' + formatTime(c.time);
+      }
       time.onclick = () => { $('#editor-video').currentTime = c.time; };
       const text = document.createElement('div');
       text.textContent = c.text;

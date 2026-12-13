@@ -174,6 +174,13 @@
               <button class="tool-btn" data-tool="pen" title="Dibujo libre">✎ Dibujo</button>
               <button class="tool-btn" data-tool="zoom" title="Lupa: amplía una zona en la esquina">🔍 Lupa</button>
               <input type="color" id="annotation-color" value="#ff4757" title="Color">
+              <select id="annotation-style" title="Estilo rápido para texto y dibujos">
+                <option value="">Estilo: a mano</option>
+                <option value="aviso">Aviso (rojo, grande)</option>
+                <option value="titulo">Título (blanco, grande)</option>
+                <option value="nota">Nota (amarillo)</option>
+                <option value="exito">Éxito (verde)</option>
+              </select>
               <input type="text" id="text-content" placeholder="Texto a poner…" title="Texto para la herramienta T">
               <input type="number" id="annotation-duration" value="3" min="0.5" step="0.5" title="Segundos que dura cada efecto">
               <button class="tool-btn" id="btn-clear-annotations" title="Borrar todos los efectos">🗑</button>
