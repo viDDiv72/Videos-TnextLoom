@@ -2,6 +2,8 @@
 
 Este archivo es para cualquier agente (Claude Code u otro) que trabaje en este repo. Úsalo para saber en qué punto está el proyecto. **Actualízalo cuando cambie algo importante** (ver al final).
 
+Para coordinar el trabajo entre agentes (qué está en curso, dónde continuar y el historial) lee primero [AGENT_SYNC.md](AGENT_SYNC.md).
+
 Última actualización: 2026-12-13
 
 ## Qué es
