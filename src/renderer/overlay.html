@@ -54,6 +54,21 @@
       background: #fff;
       border-radius: 3px;
     }
+    /* Sin grabar: botón verde de empezar (triángulo) */
+    #stop-btn.start { background: #22c55e; }
+    #stop-btn.start span {
+      width: 0;
+      height: 0;
+      background: none;
+      border-radius: 0;
+      border-left: 13px solid #fff;
+      border-top: 8px solid transparent;
+      border-bottom: 8px solid transparent;
+      margin-left: 4px;
+    }
+    /* Sin teleprompter ni grabación el botón está siempre visible */
+    #stop-btn.start { opacity: 1; }
+    #bubble, img, canvas { -webkit-user-drag: none; user-select: none; }
   </style>
 </head>
 <body>
@@ -228,7 +243,13 @@
     // Arrastre: se mueve con el ratón desde cualquier punto de la burbuja
     const bubble = document.getElementById('bubble');
     const stopBtn = document.getElementById('stop-btn');
+    // Modo prueba (sin grabar): el botón empieza la grabación
+    const idle = params.get('idle') === '1';
+    if (idle) stopBtn.classList.add('start');
+    stopBtn.title = idle ? 'Empezar grabación' : 'Detener grabación';
+
     bubble.addEventListener('mousedown', (e) => {
+      e.preventDefault();
       if (e.target === stopBtn || stopBtn.contains(e.target)) return;
       window.tnextloom.bubbleDrag('start');
     });
@@ -236,7 +257,8 @@
 
     stopBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      window.tnextloom.bubbleStop();
+      if (idle) window.tnextloom.bubbleStart();
+      else window.tnextloom.bubbleStop();
     });
   </script>
 </body>

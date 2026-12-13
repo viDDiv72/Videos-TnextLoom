@@ -25,6 +25,8 @@ const state = {
   effects: [],          // textos y dibujos con hora de inicio y fin (coordenadas 0..1)
   trimStart: null,
   trimEnd: null,
+  cuts: [],             // tramos quitados del medio: { start, end } en segundos del vídeo original
+  cutStart: null,       // inicio de un corte pendiente de marcar el fin
   comments: [],
   devices: { cameras: [], mics: [] },
   fixAttempted: false,
@@ -236,8 +238,18 @@ async function startRecording() {
 
     state.chunks = [];
 
-    // Pantalla
+    // Pantalla. Si se eligió una ventana, se graba la pantalla donde está (con la burbuja dentro)
     if (wantScreen) {
+      if (state.sourceId && state.sourceId.startsWith('window:')) {
+        const displayId = await window.tnextloom.windowDisplay(state.sourceId);
+        const sources = await window.tnextloom.getSources();
+        const screenSource = sources.find(s => s.type === 'screen' && s.displayId === displayId)
+          || sources.find(s => s.type === 'screen');
+        if (screenSource) {
+          state.sourceId = screenSource.id;
+          state.sourceDisplayId = screenSource.displayId;
+        }
+      }
       state.screenStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
         video: {
@@ -487,6 +499,10 @@ $('#btn-cancel-recording').addEventListener('click', cancelRecording);
 
 // Atajos y botón de la burbuja (funcionan aunque la ventana esté minimizada)
 window.tnextloom.onShortcut((action) => {
+  if (action === 'start') {
+    if (!state.isRecording) startRecording();
+    return;
+  }
   if (!state.isRecording) return;
   if (action === 'stop') {
     stopRecording();
@@ -574,6 +590,9 @@ function openEditor(recording) {
   state.comments = [];
   state.trimStart = null;
   state.trimEnd = null;
+  state.cuts = [];
+  state.cutStart = null;
+  renderCuts();
   state.fixAttempted = false;
   editor.drawing = null;
   editor.selectedId = null;
@@ -721,6 +740,11 @@ function updateCursor() {
   const video = $('#editor-video');
   const dur = video.duration;
   $('#time-current').textContent = formatTime(video.currentTime);
+  // Al reproducir se salta cada corte, como quedará en el vídeo exportado
+  if (!video.paused) {
+    const cut = state.cuts.find(c => video.currentTime >= c.start && video.currentTime < c.end);
+    if (cut) video.currentTime = cut.end;
+  }
   if (!Number.isFinite(dur) || dur <= 0) return;
   $('#timeline-cursor').style.left = (video.currentTime / dur * 100) + '%';
 }
@@ -951,6 +975,16 @@ function renderTimeline() {
     trim.style.width = Math.max(0, pct(b) - pct(a)) + '%';
   }
 
+  // Cortes quitados, en gris
+  state.cuts.forEach(c => {
+    const zone = document.createElement('div');
+    zone.className = 'timeline-cut';
+    zone.style.left = pct(c.start) + '%';
+    zone.style.width = Math.max(0.3, pct(c.end) - pct(c.start)) + '%';
+    zone.title = `Corte ${formatTime(c.start)} - ${formatTime(c.end)}`;
+    track.appendChild(zone);
+  });
+
   // Textos y efectos como barras de color
   state.effects.forEach(fx => {
     const bar = document.createElement('div');
@@ -996,6 +1030,107 @@ $('#btn-trim-reset').addEventListener('click', () => {
   state.trimStart = null;
   state.trimEnd = null;
   renderTimeline();
+});
+
+// ---------- Editor: cortes del medio ----------
+function addCut(start, end) {
+  if (!(end > start)) return;
+  state.cuts.push({ start, end });
+  state.cuts.sort((a, b) => a.start - b.start);
+  renderCuts();
+  renderTimeline();
+}
+
+function renderCuts() {
+  const list = $('#cuts-list');
+  list.innerHTML = '';
+  if (state.cuts.length === 0) {
+    list.innerHTML = '<p class="hint">No hay cortes.</p>';
+  }
+  state.cuts.forEach((c, i) => {
+    const item = document.createElement('div');
+    item.className = 'cut-item';
+    const label = document.createElement('span');
+    label.textContent = `${formatTime(c.start)} → ${formatTime(c.end)} (${(c.end - c.start).toFixed(1)} s)`;
+    const del = document.createElement('button');
+    del.className = 'btn-secondary';
+    del.textContent = 'Borrar';
+    del.onclick = () => {
+      state.cuts.splice(i, 1);
+      renderCuts();
+      renderTimeline();
+    };
+    item.appendChild(label);
+    item.appendChild(del);
+    list.appendChild(item);
+  });
+  const pending = $('#cut-pending');
+  pending.style.display = state.cutStart === null ? 'none' : 'block';
+  pending.textContent = state.cutStart === null ? '' : `Corte desde ${formatTime(state.cutStart)}`;
+}
+
+$('#btn-cut-start').addEventListener('click', () => {
+  state.cutStart = $('#editor-video').currentTime;
+  renderCuts();
+});
+
+$('#btn-cut-end').addEventListener('click', () => {
+  const t = $('#editor-video').currentTime;
+  if (state.cutStart === null) {
+    alert('Primero marca el inicio del corte.');
+    return;
+  }
+  if (t <= state.cutStart) {
+    alert('El fin del corte debe ser posterior al inicio.');
+    return;
+  }
+  addCut(state.cutStart, t);
+  state.cutStart = null;
+  renderCuts();
+});
+
+$('#btn-clear-cuts').addEventListener('click', () => {
+  state.cuts = [];
+  state.cutStart = null;
+  renderCuts();
+  renderTimeline();
+});
+
+// Busca silencios en el audio y los añade como cortes (el usuario los revisa en la lista)
+$('#btn-find-silences').addEventListener('click', async () => {
+  const rec = state.currentVideoFile;
+  if (!rec) return;
+  const btn = $('#btn-find-silences');
+  btn.disabled = true;
+  btn.textContent = 'Buscando…';
+  try {
+    const res = await window.tnextloom.detectSilences({
+      filePath: rec.path,
+      noiseDb: Number($('#silence-db').value),
+      minSec: 1
+    });
+    if (!res.success) {
+      alert('No se pudieron buscar silencios: ' + res.error);
+      return;
+    }
+    // Se deja medio segundo de margen a cada lado para no cortar las palabras
+    const cuts = res.silences
+      .map(s => ({ start: s.start + 0.25, end: s.end - 0.25 }))
+      .filter(c => c.end - c.start >= 0.5);
+    if (cuts.length === 0) {
+      alert('No se han encontrado silencios largos con este umbral.');
+      return;
+    }
+    const total = cuts.reduce((sum, c) => sum + (c.end - c.start), 0);
+    if (!confirm(`Se han encontrado ${cuts.length} silencios que suman ${total.toFixed(1)} s. ¿Quitarlos?`)) return;
+    cuts.forEach(c => state.cuts.push(c));
+    state.cuts.sort((a, b) => a.start - b.start);
+    renderCuts();
+    renderTimeline();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Quitar silencios';
+  }
 });
 
 // ---------- Editor: exportar ----------
@@ -1055,7 +1190,8 @@ async function exportVideo() {
       duration: dur,
       trimStart: start,
       trimEnd: end,
-      overlays
+      overlays,
+      cuts: state.cuts.map(c => ({ start: c.start, end: c.end }))
     });
     if (res.success) {
       showStatus('Listo: ' + res.path.split(/[\\/]/).pop(), 100);

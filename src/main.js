@@ -2,7 +2,7 @@ const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, screen, glo
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { autoUpdater } = require('electron-updater');
 
 // FFmpeg empaquetado (ffmpeg-static). Dentro de app.asar no se puede ejecutar,
@@ -42,9 +42,15 @@ if (!fs.existsSync(recordingsDir)) {
 }
 
 function createMainWindow() {
+  // Tamaño grande que cabe en la pantalla, sin maximizar, para ver todas las opciones
+  const area = screen.getPrimaryDisplay().workArea;
+  const width = Math.min(1400, area.width - 40);
+  const height = Math.min(960, area.height - 40);
   mainWindow = new BrowserWindow({
-    width: 1200,
-    height: 800,
+    width,
+    height,
+    x: area.x + Math.round((area.width - width) / 2),
+    y: area.y + Math.round((area.height - height) / 2),
     minWidth: 900,
     minHeight: 600,
     webPreferences: {
@@ -98,7 +104,7 @@ function closeBubble() {
   bubbleWindow = null;
 }
 
-function createBubbleWindow({ displayId, cameraId }) {
+function createBubbleWindow({ displayId, cameraId, idle = false }) {
   closeBubble();
 
   const display = findDisplay(displayId);
@@ -126,6 +132,8 @@ function createBubbleWindow({ displayId, cameraId }) {
     width: BUBBLE_SIZE,
     height: BUBBLE_SIZE,
     frame: false,
+    // Sin borde de Windows: así al mantener el ratón no se estira la ventana
+    thickFrame: false,
     transparent: true,
     hasShadow: false,
     resizable: false,
@@ -143,9 +151,14 @@ function createBubbleWindow({ displayId, cameraId }) {
 
   bubbleWindow.setAlwaysOnTop(true, 'screen-saver');
   bubbleWindow.on('moved', saveBubblePosition);
+  // Si alguna vez cambia de tamaño, vuelve al tamaño de la burbuja
+  bubbleWindow.on('resize', () => {
+    const [w, h] = bubbleWindow.getSize();
+    if (w !== BUBBLE_SIZE || h !== BUBBLE_SIZE) bubbleWindow.setSize(BUBBLE_SIZE, BUBBLE_SIZE);
+  });
 
   bubbleWindow.loadFile(path.join(__dirname, 'renderer', 'overlay.html'), {
-    query: { cam: cameraId || '' }
+    query: { cam: cameraId || '', idle: idle ? '1' : '' }
   });
 }
 
@@ -169,7 +182,7 @@ function startBubbleDrag() {
     const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
     const x = clamp(c.x - offX, d.bounds.x, d.bounds.x + d.bounds.width - BUBBLE_SIZE);
     const y = clamp(c.y - offY, d.bounds.y, d.bounds.y + d.bounds.height - reserve - BUBBLE_SIZE);
-    bubbleWindow.setPosition(Math.round(x), Math.round(y));
+    bubbleWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: BUBBLE_SIZE, height: BUBBLE_SIZE });
   }, 16);
 }
 
@@ -370,6 +383,30 @@ ipcMain.handle('get-sources', async () => {
   }));
 });
 
+// Una ventana no dice en qué pantalla está. Se busca su posición con Windows y se devuelve
+// la pantalla donde está su centro. Así se graba esa pantalla, con la burbuja y el teleprompter.
+ipcMain.handle('window-display', (e, sourceId) => {
+  const m = /^window:(\d+):/.exec(sourceId || '');
+  if (!m) return Promise.resolve(null);
+  const script = [
+    'Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices;',
+    'public class TnlRect { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }',
+    '[DllImport(\\"user32.dll\\")] public static extern bool GetWindowRect(IntPtr h, out RECT r); }"',
+    `$r = New-Object TnlRect+RECT; [void][TnlRect]::GetWindowRect([IntPtr]${m[1]}, [ref]$r); "$($r.L),$($r.T),$($r.R),$($r.B)"`
+  ].join(' ');
+  return new Promise((resolve) => {
+    execFile('powershell', ['-NoProfile', '-Command', script], { timeout: 15000 }, (err, stdout) => {
+      if (err || !stdout) return resolve(null);
+      const [l, t, r, b] = stdout.trim().split(',').map(Number);
+      if ([l, t, r, b].some(Number.isNaN)) return resolve(null);
+      // Coordenadas físicas: se pasan a puntos de Electron con el factor de escala principal
+      const scale = screen.getPrimaryDisplay().scaleFactor || 1;
+      const center = { x: Math.round((l + r) / 2 / scale), y: Math.round((t + b) / 2 / scale) };
+      resolve(String(screen.getDisplayNearestPoint(center).id));
+    });
+  });
+});
+
 ipcMain.handle('get-recordings-dir', () => recordingsDir);
 
 ipcMain.handle('list-recordings', () => {
@@ -437,53 +474,125 @@ ipcMain.handle('fix-recording', async (e, filePath) => {
 });
 
 // Exporta el vídeo con recorte y efectos (textos y dibujos) dentro del archivo
-ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays }) => {
+// Información de FFmpeg sobre un archivo (sirve para saber si tiene audio)
+function probeInfo(filePath) {
+  return new Promise((resolve) => {
+    const proc = spawn(ffmpegPath, ['-hide_banner', '-i', filePath]);
+    let stderr = '';
+    proc.stderr.on('data', (d) => { stderr += d.toString(); });
+    proc.on('close', () => resolve(stderr));
+    proc.on('error', () => resolve(''));
+  });
+}
+
+// Silencios del audio: [{ start, end }] en segundos
+ipcMain.handle('detect-silences', async (e, { filePath, noiseDb = -35, minSec = 1 }) => {
+  try {
+    const info = await probeInfo(filePath);
+    if (!/Audio:/.test(info)) return { success: false, error: 'El vídeo no tiene audio' };
+    const log = await new Promise((resolve) => {
+      const proc = spawn(ffmpegPath, ['-hide_banner', '-nostdin', '-i', filePath, '-vn',
+        '-af', `silencedetect=noise=${noiseDb}dB:d=${minSec}`, '-f', 'null', '-'], { windowsHide: true });
+      let stderr = '';
+      proc.stderr.on('data', (d) => { stderr += d.toString(); });
+      proc.on('close', () => resolve(stderr));
+      proc.on('error', () => resolve(''));
+    });
+    const silences = [];
+    let open = null;
+    for (const line of log.split(/\r?\n/)) {
+      const st = /silence_start: ([\d.]+)/.exec(line);
+      if (st) open = parseFloat(st[1]);
+      const en = /silence_end: ([\d.]+)/.exec(line);
+      if (en && open !== null) {
+        silences.push({ start: open, end: parseFloat(en[1]) });
+        open = null;
+      }
+    }
+    return { success: true, silences };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, cuts }) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tnextloom-'));
   try {
     const start = Math.max(0, trimStart ?? 0);
     const end = Math.min(duration, trimEnd ?? duration);
     if (!(end > start)) throw new Error('El intervalo de recorte no es válido');
-    const segLen = end - start;
 
-    // Solo los efectos que caen dentro del recorte
+    // Tramos que se conservan: el recorte menos los cortes (tiempos del vídeo original)
+    const cutList = (cuts || [])
+      .map(c => ({ start: Math.max(start, c.start), end: Math.min(end, c.end) }))
+      .filter(c => c.end > c.start)
+      .sort((a, b) => a.start - b.start);
+    const keeps = [];
+    let cursor = start;
+    for (const c of cutList) {
+      if (c.start > cursor) keeps.push({ start: cursor, end: c.start });
+      cursor = Math.max(cursor, c.end);
+    }
+    if (end > cursor) keeps.push({ start: cursor, end });
+    if (keeps.length === 0) throw new Error('No queda nada que exportar después de los cortes');
+    const total = keeps.reduce((sum, k) => sum + (k.end - k.start), 0);
+
+    // Tiempo del vídeo original -> tiempo del vídeo exportado
+    const mapTime = (t) => keeps.reduce((sum, k) => sum + Math.max(0, Math.min(t, k.end) - k.start), 0);
     const valid = overlays
-      .map(ov => ({ ...ov, s: Math.max(0, ov.start - start), e: Math.min(segLen, ov.end - start) }))
-      .filter(ov => ov.e > ov.s);
+      .map(ov => ({ ...ov, s: mapTime(ov.start), e: mapTime(ov.end) }))
+      .filter(ov => ov.e > ov.s + 0.01);
 
-    const args = ['-ss', String(start), '-t', String(segLen), '-i', sourcePath];
+    const withAudio = /Audio:/.test(await probeInfo(sourcePath));
+
+    const args = ['-i', sourcePath];
     valid.forEach((ov, i) => {
       const png = path.join(tmpDir, `efecto-${i}.png`);
       fs.writeFileSync(png, Buffer.from(ov.dataUrl.split(',')[1], 'base64'));
       args.push('-loop', '1', '-i', png);
     });
 
+    // Une los tramos que se conservan
     const chains = [];
-    let last = '[0:v]';
+    const pieces = [];
+    keeps.forEach((k, i) => {
+      chains.push(`[0:v]trim=start=${k.start.toFixed(3)}:end=${k.end.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`);
+      if (withAudio) {
+        chains.push(`[0:a]atrim=start=${k.start.toFixed(3)}:end=${k.end.toFixed(3)},asetpts=PTS-STARTPTS[a${i}]`);
+        pieces.push(`[v${i}][a${i}]`);
+      } else {
+        pieces.push(`[v${i}]`);
+      }
+    });
+    chains.push(`${pieces.join('')}concat=n=${keeps.length}:v=1:a=${withAudio ? 1 : 0}[vcat]${withAudio ? '[acat]' : ''}`);
+
+    // Textos y dibujos encima, en su tramo ya recalculado
+    let last = '[vcat]';
     valid.forEach((ov, i) => {
-      const out = `[v${i}]`;
+      const out = `[o${i}]`;
       chains.push(`${last}[${i + 1}:v]overlay=0:0:enable='between(t,${ov.s.toFixed(3)},${ov.e.toFixed(3)})'${out}`);
       last = out;
     });
 
-    const videoMap = chains.length
-      ? ['-filter_complex', chains.join(';'), '-map', last]
-      : ['-map', '0:v'];
+    // Calidad de exportación: como máximo 1080p (se mantiene la proporción)
+    chains.push(`${last}scale=-2:'min(ih\\,1080)'[vout]`);
 
     const outPath = uniquePath(recordingsDir, path.basename(sourcePath, path.extname(sourcePath)) + '-editado', '.mp4');
 
     args.push(
-      ...videoMap,
-      '-map', '0:a?',
+      '-filter_complex', chains.join(';'),
+      '-map', '[vout]',
+      ...(withAudio ? ['-map', '[acat]'] : []),
       '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
-      '-c:a', 'aac', '-b:a', '160k',
-      '-t', String(segLen),
+      ...(withAudio ? ['-c:a', 'aac', '-b:a', '160k'] : ['-an']),
+      '-t', total.toFixed(3),
       '-movflags', '+faststart',
       outPath
     );
 
     await runFfmpeg(args, {
       onTime: (sec) => {
-        e.sender.send('export-progress', Math.min(100, Math.round((sec / segLen) * 100)));
+        e.sender.send('export-progress', Math.min(100, Math.round((sec / total) * 100)));
       }
     });
     e.sender.send('export-progress', 100);
@@ -564,11 +673,13 @@ ipcMain.on('minimize-main', () => {
 });
 
 ipcMain.on('bubble-stop', () => sendShortcut('stop'));
+// Botón de la burbuja cuando no se graba: empieza la grabación
+ipcMain.on('bubble-start', () => sendShortcut('start'));
 
 // Prueba de la burbuja (sin grabar), para ver y ajustar la cámara
 ipcMain.on('bubble-test', (e, { on, cameraId, displayId }) => {
   if (on) {
-    createBubbleWindow({ displayId, cameraId });
+    createBubbleWindow({ displayId, cameraId, idle: true });
   } else {
     closeBubble();
   }

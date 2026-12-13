@@ -131,6 +131,15 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Versión 1.3.0: cortes, quitar silencios, exportación a 1080p y arreglos de la burbuja** (Claude, 13/12/2026, pedido por el usuario). Sin commit ni release todavía.
+  - Ventana principal: se abre centrada, de hasta 1400x960 y sin maximizar, para que se vean todas las opciones (probado: sin scroll).
+  - Burbuja: `thickFrame: false` y comprobación de tamaño para que no se deforme al mantener el ratón (probado con ratón real: sigue en 180 px). Sin grabar, el botón verde empieza la grabación (`bubble-start` → `start` en `onShortcut`).
+  - Ventanas como fuente: Windows no dice en qué pantalla está una ventana. `window-display` (PowerShell + `GetWindowRect`) busca la pantalla de su centro y se graba esa pantalla, con la burbuja y el teleprompter. Probado.
+  - Cortes del medio: `state.cuts` en `app.js`. Al exportar se unen los tramos con `trim`/`concat` en FFmpeg, y los efectos se recalculan con `mapTime`. Al reproducir se salta cada corte. Los comentarios no se recalculan.
+  - Quitar silencios: `detect-silences` (`silencedetect`), umbral -30/-35/-40 dB, margen de 0,25 s, pide confirmación y añade los cortes a la lista.
+  - Exportación: máximo 1080p (`scale=-2:'min(ih\,1080)'`).
+  - Pruebas: silencios detectados en un clip de prueba; corte de 1,5 s en un vídeo de 6,31 s dio 4,81 s; tramo 1–4 s dio 3,00 s; salida 1920x1080.
+
 - **Botón «Buscar actualizaciones» en Ajustes, versión 1.2.1** (Claude, 13/12/2026, pedido por el usuario). Llama a `check-updates` en `main.js`, que usa `autoUpdater.checkForUpdates()`. Si hay versión nueva, se descarga y se pregunta para reiniciar (o al terminar la grabación). En desarrollo solo muestra un aviso. La versión que se muestra sale de `package.json`. Sin commit ni release todavía; probado en desarrollo (texto y aviso), no en una instalación con versión nueva.
 
 - **Versión 1.2.0 publicada como estable** (Claude, 13/12/2026, pedido por el usuario). Incluye: teleprompter a velocidad 2 y parado al inicio, con controles para pausar y parar la grabación desde él; prueba de la burbuja desde Grabar; encuadre automático de la cara en la burbuja (MediaPipe, modelo local en `src/renderer/vendor/`, que se queda fijo una vez centrado); arrastre de la burbuja durante la grabación (probado con ratón real); borrar un elemento de la biblioteca manda a la papelera todos sus archivos relacionados (original, exportaciones y `.raw`). Los equipos con 1.1.0 o posterior lo reciben por actualización automática. El equipo con 1.0.0 necesita instalar esta versión a mano.
