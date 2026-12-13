@@ -385,26 +385,96 @@ ipcMain.handle('get-sources', async () => {
 
 // Una ventana no dice en qué pantalla está. Se busca su posición con Windows y se devuelve
 // la pantalla donde está su centro. Así se graba esa pantalla, con la burbuja y el teleprompter.
-ipcMain.handle('window-display', (e, sourceId) => {
-  const m = /^window:(\d+):/.exec(sourceId || '');
-  if (!m) return Promise.resolve(null);
+// Rectángulo de una ventana en píxeles físicos (Windows): { l, t, r, b } o null
+function getWindowRect(hwnd) {
   const script = [
     'Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices;',
     'public class TnlRect { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }',
     '[DllImport(\\"user32.dll\\")] public static extern bool GetWindowRect(IntPtr h, out RECT r); }"',
-    `$r = New-Object TnlRect+RECT; [void][TnlRect]::GetWindowRect([IntPtr]${m[1]}, [ref]$r); "$($r.L),$($r.T),$($r.R),$($r.B)"`
+    `$r = New-Object TnlRect+RECT; [void][TnlRect]::GetWindowRect([IntPtr]${hwnd}, [ref]$r); "$($r.L),$($r.T),$($r.R),$($r.B)"`
   ].join(' ');
   return new Promise((resolve) => {
     execFile('powershell', ['-NoProfile', '-Command', script], { timeout: 15000 }, (err, stdout) => {
       if (err || !stdout) return resolve(null);
       const [l, t, r, b] = stdout.trim().split(',').map(Number);
       if ([l, t, r, b].some(Number.isNaN)) return resolve(null);
-      // Coordenadas físicas: se pasan a puntos de Electron con el factor de escala principal
-      const scale = screen.getPrimaryDisplay().scaleFactor || 1;
-      const center = { x: Math.round((l + r) / 2 / scale), y: Math.round((t + b) / 2 / scale) };
-      resolve(String(screen.getDisplayNearestPoint(center).id));
+      resolve({ l, t, r, b });
     });
   });
+}
+
+// Ventana en puntos de Electron: pantalla donde está su centro y su tamaño
+async function windowGeometry(sourceId) {
+  const m = /^window:(\d+):/.exec(sourceId || '');
+  if (!m) return null;
+  const rect = await getWindowRect(m[1]);
+  if (!rect || rect.r - rect.l <= 0 || rect.b - rect.t <= 0) return null;
+  const primaryScale = screen.getPrimaryDisplay().scaleFactor || 1;
+  const center = screen.getDisplayNearestPoint({
+    x: Math.round((rect.l + rect.r) / 2 / primaryScale),
+    y: Math.round((rect.t + rect.b) / 2 / primaryScale)
+  });
+  const s = center.scaleFactor || primaryScale;
+  return {
+    display: center,
+    left: rect.l / s,
+    top: rect.t / s,
+    width: (rect.r - rect.l) / s,
+    height: (rect.b - rect.t) / s
+  };
+}
+
+ipcMain.handle('window-display', async (e, sourceId) => {
+  const g = await windowGeometry(sourceId);
+  return g ? String(g.display.id) : null;
+});
+
+// Dónde se ve la burbuja dentro de lo que se graba: la pantalla entera, o la ventana elegida
+// (la burbuja se mete dentro de la ventana si está fuera). Todo en puntos de Electron.
+ipcMain.handle('stage-layout', async (e, { sourceId, displayId }) => {
+  const g = await windowGeometry(sourceId);
+  const bDisp = bubbleDisplayId ? findDisplay(bubbleDisplayId) : findDisplay(displayId);
+  let bx;
+  let by;
+  if (bubbleOffset && String(bDisp.id) === String(bubbleDisplayId)) {
+    bx = bDisp.bounds.x + bubbleOffset.x;
+    by = bDisp.bounds.y + bubbleOffset.y;
+  } else {
+    bx = bDisp.bounds.x + bDisp.bounds.width - BUBBLE_SIZE - BUBBLE_MARGIN;
+    by = bDisp.bounds.y + bDisp.bounds.height - BUBBLE_SIZE - BUBBLE_MARGIN;
+  }
+  const display = { id: String(bDisp.id), x: bDisp.bounds.x, y: bDisp.bounds.y };
+
+  if (sourceId && /^window:/.test(sourceId) && !g) {
+    // No se conoce la posición de la ventana: el cliente calcula el tamaño con el vídeo
+    return {
+      width: 0, height: 0, origin: { x: 0, y: 0 }, x: 0, y: 0, size: BUBBLE_SIZE,
+      displayWidth: bDisp.bounds.width, displayHeight: bDisp.bounds.height,
+      bubbleX: Math.round(bx - bDisp.bounds.x), bubbleY: Math.round(by - bDisp.bounds.y), display
+    };
+  }
+
+  if (g) {
+    return {
+      width: g.width,
+      height: g.height,
+      origin: { x: g.left, y: g.top },
+      x: Math.round(clamp(bx - g.left, 0, g.width - BUBBLE_SIZE)),
+      y: Math.round(clamp(by - g.top, 0, g.height - BUBBLE_SIZE)),
+      size: BUBBLE_SIZE,
+      display
+    };
+  }
+  const screenDisp = findDisplay(displayId);
+  return {
+    width: screenDisp.bounds.width,
+    height: screenDisp.bounds.height,
+    origin: { x: screenDisp.bounds.x, y: screenDisp.bounds.y },
+    x: Math.round(clamp(bx - screenDisp.bounds.x, 0, screenDisp.bounds.width - BUBBLE_SIZE)),
+    y: Math.round(clamp(by - screenDisp.bounds.y, 0, screenDisp.bounds.height - BUBBLE_SIZE)),
+    size: BUBBLE_SIZE,
+    display
+  };
 });
 
 ipcMain.handle('get-recordings-dir', () => recordingsDir);
@@ -682,6 +752,33 @@ ipcMain.on('bubble-test', (e, { on, cameraId, displayId }) => {
     createBubbleWindow({ displayId, cameraId, idle: true });
   } else {
     closeBubble();
+  }
+});
+
+// Posición de la burbuja para la vista previa: tamaño de la pantalla y dónde está la burbuja
+ipcMain.handle('bubble-layout', (e, displayId) => {
+  const display = findDisplay(displayId);
+  const sameDisplay = bubbleOffset && String(display.id) === String(bubbleDisplayId);
+  const x = sameDisplay ? bubbleOffset.x : display.bounds.width - BUBBLE_SIZE - BUBBLE_MARGIN;
+  const y = sameDisplay ? bubbleOffset.y : display.bounds.height - BUBBLE_SIZE - BUBBLE_MARGIN;
+  return { x, y, size: BUBBLE_SIZE, width: display.bounds.width, height: display.bounds.height };
+});
+
+// Arrastrar la burbuja en la vista previa: se guarda la posición y, si está abierta, se mueve
+ipcMain.on('set-bubble-offset', (e, { displayId, x, y }) => {
+  const display = findDisplay(displayId);
+  bubbleDisplayId = String(display.id);
+  bubbleOffset = {
+    x: clamp(Math.round(x), 0, display.bounds.width - BUBBLE_SIZE),
+    y: clamp(Math.round(y), 0, display.bounds.height - BUBBLE_SIZE)
+  };
+  if (bubbleWindow && !bubbleWindow.isDestroyed()) {
+    bubbleWindow.setBounds({
+      x: display.bounds.x + bubbleOffset.x,
+      y: display.bounds.y + bubbleOffset.y,
+      width: BUBBLE_SIZE,
+      height: BUBBLE_SIZE
+    });
   }
 });
 

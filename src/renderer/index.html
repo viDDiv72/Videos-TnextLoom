@@ -25,10 +25,17 @@
       <section id="tab-record" class="tab-panel active">
         <div class="record-layout">
           <div class="record-preview">
-            <h2>Vista previa de la cámara</h2>
+            <h2 id="preview-title">Vista previa de la cámara</h2>
             <div class="video-preview-container">
               <video id="camera-preview" autoplay muted playsinline></video>
               <div class="preview-empty" id="camera-empty">La cámara no está activa</div>
+              <div class="preview-stage" id="stage" style="display:none">
+                <video id="stage-screen" autoplay muted playsinline></video>
+                <div class="stage-bubble" id="stage-bubble" style="display:none" title="Arrastra la burbuja para colocarla">
+                  <video id="stage-cam" autoplay muted playsinline></video>
+                </div>
+                <div class="preview-empty" id="stage-empty">Elige una fuente</div>
+              </div>
             </div>
             <div class="audio-meter">
               <span>Micrófono</span>
@@ -62,6 +69,7 @@
               <select id="source-select">
                 <option value="">Seleccionando fuentes…</option>
               </select>
+              <button class="btn-secondary" id="btn-refresh-sources">Actualizar lista de ventanas</button>
             </div>
 
             <div class="config-block">

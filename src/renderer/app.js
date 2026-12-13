@@ -30,7 +30,8 @@ const state = {
   comments: [],
   devices: { cameras: [], mics: [] },
   fixAttempted: false,
-  compositor: null
+  compositor: null,
+  bubbleCamStream: null  // cámara para la burbuja cuando se graba una ventana
 };
 
 // Estado del editor (herramienta activa, dibujo en curso, efecto seleccionado)
@@ -115,6 +116,192 @@ async function enumerateDevices() {
   if (prevMic) micSelect.value = prevMic;
 }
 
+// ---------- Vista previa de la fuente con la burbuja ----------
+const stage = { screenStream: null, camStream: null, token: 0, layout: null, displayId: null, drag: null };
+
+function stopStage() {
+  stage.token++;
+  [stage.screenStream, stage.camStream].forEach(s => {
+    if (s) s.getTracks().forEach(t => t.stop());
+  });
+  stage.screenStream = null;
+  stage.camStream = null;
+  $('#stage-screen').srcObject = null;
+  $('#stage-cam').srcObject = null;
+}
+
+function isWindowSource(sourceId) {
+  return !!sourceId && sourceId.startsWith('window:');
+}
+
+function winStreamWidth(stream) {
+  return stream.getVideoTracks()[0].getSettings().width || 16;
+}
+function winStreamHeight(stream) {
+  return stream.getVideoTracks()[0].getSettings().height || 9;
+}
+
+// Diseño de la burbuja en la fuente. Si Windows no da la posición de la ventana,
+// se supone que la ventana ocupa la pantalla con la misma proporción del vídeo.
+async function getStageLayout(sourceId, displayId, vw, vh) {
+  const l = await window.tnextloom.stageLayout(sourceId, displayId);
+  if (l.width > 0) return l;
+  const width = l.displayWidth;
+  const height = l.displayWidth * vh / vw;
+  return {
+    width,
+    height,
+    origin: { x: l.display.x, y: l.display.y },
+    x: clamp(l.bubbleX, 0, width - l.size),
+    y: clamp(l.bubbleY, 0, height - l.size),
+    size: l.size,
+    display: l.display
+  };
+}
+
+// Pantalla que se graba para la fuente elegida
+async function resolveScreenSource() {
+  if (!state.sourceId) return null;
+  let displayId = state.sourceDisplayId;
+  if (state.sourceId.startsWith('window:')) {
+    displayId = await window.tnextloom.windowDisplay(state.sourceId);
+  }
+  const sources = await window.tnextloom.getSources();
+  const screenSource = sources.find(s => s.type === 'screen' && s.displayId === displayId)
+    || sources.find(s => s.type === 'screen');
+  return screenSource ? { id: screenSource.id, displayId: screenSource.displayId } : null;
+}
+
+// Parte de la vista previa donde se ve la pantalla (sin bandas negras)
+function fitRect(cw, ch, ar) {
+  if (cw / ch > ar) {
+    const w = ch * ar;
+    return { left: (cw - w) / 2, top: 0, w, h: ch };
+  }
+  const h = cw / ar;
+  return { left: 0, top: (ch - h) / 2, w: cw, h };
+}
+
+// Coloca la burbuja donde quedará en la grabación
+function placeBubble() {
+  if (!stage.layout) return;
+  const sr = $('#stage').getBoundingClientRect();
+  const f = fitRect(sr.width, sr.height, stage.layout.width / stage.layout.height);
+  const scale = f.w / stage.layout.width;
+  const size = stage.layout.size * scale;
+  const el = $('#stage-bubble');
+  el.style.width = size + 'px';
+  el.style.height = size + 'px';
+  el.style.left = (f.left + stage.layout.x * scale) + 'px';
+  el.style.top = (f.top + stage.layout.y * scale) + 'px';
+}
+
+async function refreshStage() {
+  stopStage();
+  const token = stage.token;
+  const empty = $('#stage-empty');
+  const bubble = $('#stage-bubble');
+  bubble.style.display = 'none';
+  stage.layout = null;
+
+  // Con una ventana se ve solo esa ventana; con una pantalla, la pantalla entera
+  const isWindow = isWindowSource(state.sourceId);
+  const src = isWindow ? { id: state.sourceId } : await resolveScreenSource();
+  if (token !== stage.token) return;
+  if (!src) {
+    empty.textContent = 'Elige una fuente';
+    empty.style.display = 'flex';
+    return;
+  }
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({
+      audio: false,
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: src.id, maxFrameRate: 15 } }
+    });
+    if (token !== stage.token) { s.getTracks().forEach(t => t.stop()); return; }
+    stage.screenStream = s;
+    $('#stage-screen').srcObject = s;
+  } catch (err) {
+    empty.textContent = 'No se puede ver esta fuente';
+    empty.style.display = 'flex';
+    return;
+  }
+  empty.style.display = 'none';
+
+  const vw = $('#stage-screen').videoWidth || 16;
+  const vh = $('#stage-screen').videoHeight || 9;
+  stage.layout = await getStageLayout(state.sourceId, state.sourceDisplayId, vw, vh);
+  if (token !== stage.token) return;
+
+  if (state.mode === 'screen-camera' && $('#bubble-cam').checked) {
+    try {
+      const camId = $('#camera-select').value;
+      const cam = await navigator.mediaDevices.getUserMedia({
+        video: camId ? { deviceId: { exact: camId } } : true,
+        audio: false
+      });
+      if (token !== stage.token) { cam.getTracks().forEach(t => t.stop()); return; }
+      stage.camStream = cam;
+      $('#stage-cam').srcObject = cam;
+      bubble.style.display = 'block';
+      placeBubble();
+    } catch (err) {
+      console.warn('Cámara no disponible para la vista previa:', err);
+    }
+  }
+}
+
+const clamp = (v, lo, hi) => Math.min(Math.max(v, lo), hi);
+
+// Arrastrar la burbuja en la vista previa: se guarda y se usa en la grabación
+const stageBubble = $('#stage-bubble');
+stageBubble.addEventListener('pointerdown', (e) => {
+  if (!stage.layout) return;
+  stageBubble.setPointerCapture(e.pointerId);
+  const r = stageBubble.getBoundingClientRect();
+  stage.drag = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+  e.preventDefault();
+});
+stageBubble.addEventListener('pointermove', (e) => {
+  if (!stage.drag || !stage.layout) return;
+  const sr = $('#stage').getBoundingClientRect();
+  const f = fitRect(sr.width, sr.height, stage.layout.width / stage.layout.height);
+  const scale = f.w / stage.layout.width;
+  const size = stage.layout.size * scale;
+  const left = clamp(e.clientX - sr.left - stage.drag.dx, f.left, f.left + f.w - size);
+  const top = clamp(e.clientY - sr.top - stage.drag.dy, f.top, f.top + f.h - size);
+  stageBubble.style.left = left + 'px';
+  stageBubble.style.top = top + 'px';
+});
+stageBubble.addEventListener('pointerup', () => {
+  if (!stage.drag || !stage.layout) return;
+  stage.drag = null;
+  const r = stageBubble.getBoundingClientRect();
+  const sr = $('#stage').getBoundingClientRect();
+  const f = fitRect(sr.width, sr.height, stage.layout.width / stage.layout.height);
+  const scale = f.w / stage.layout.width;
+  // Posición en puntos de la pantalla, igual que en la grabación
+  // Posición absoluta en puntos, y luego relativa a la pantalla de la burbuja
+  const absX = stage.layout.origin.x + (r.left - sr.left - f.left) / scale;
+  const absY = stage.layout.origin.y + (r.top - sr.top - f.top) / scale;
+  stage.layout.x = absX - stage.layout.origin.x;
+  stage.layout.y = absY - stage.layout.origin.y;
+  window.tnextloom.setBubbleOffset({
+    displayId: stage.layout.display.id,
+    x: absX - stage.layout.display.x,
+    y: absY - stage.layout.display.y
+  });
+});
+window.addEventListener('resize', placeBubble);
+
+// Lista de fuentes: se vuelve a leer al volver a la app y con el botón
+async function refreshSourcesList() {
+  await loadScreenSources();
+  refreshStage();
+}
+window.addEventListener('focus', () => { if (!state.isRecording) refreshSourcesList(); });
+$('#btn-refresh-sources').addEventListener('click', refreshSourcesList);
+
 // ---------- Camera preview ----------
 function stopCameraPreview() {
   if (state.cameraStream) {
@@ -126,6 +313,19 @@ function stopCameraPreview() {
 
 async function refreshCameraPreview() {
   stopCameraPreview();
+
+  // Modos con pantalla: se ve la fuente con la burbuja encima
+  if (state.mode === 'screen' || state.mode === 'screen-camera') {
+    $('#preview-title').textContent = 'Vista previa de la fuente';
+    $('#camera-preview').style.display = 'none';
+    $('#camera-empty').style.display = 'none';
+    $('#stage').style.display = 'flex';
+    refreshStage();
+    return;
+  }
+  stopStage();
+  $('#preview-title').textContent = 'Vista previa de la cámara';
+  $('#stage').style.display = 'none';
 
   if (state.mode === 'screen') {
     $('#camera-preview').style.display = 'none';
@@ -183,7 +383,10 @@ function syncSourceFromSelect() {
 }
 
 async function loadScreenSources() {
-  const sources = await window.tnextloom.getSources();
+  const prev = state.sourceId;
+  // Sin la propia ventana de TnextLoom ni ventanas sin nombre
+  const sources = (await window.tnextloom.getSources())
+    .filter(s => s.type === 'screen' || (s.name && s.name !== 'TnextLoom'));
   const select = $('#source-select');
   select.innerHTML = '';
   sources.forEach(src => {
@@ -194,11 +397,18 @@ async function loadScreenSources() {
     select.appendChild(opt);
   });
   const first = sources.find(s => s.type === 'screen') || sources[0];
-  if (first) select.value = first.id;
+  // Si la fuente elegida sigue abierta, se mantiene
+  if (prev && sources.some(s => s.id === prev)) select.value = prev;
+  else if (first) select.value = first.id;
   syncSourceFromSelect();
 }
 
-$('#source-select').addEventListener('change', syncSourceFromSelect);
+$('#source-select').addEventListener('change', () => {
+  syncSourceFromSelect();
+  refreshStage();
+});
+$('#bubble-cam').addEventListener('change', () => refreshStage());
+$('#camera-select').addEventListener('change', () => { if (state.mode === 'screen-camera') refreshStage(); });
 
 // ---------- Teleprompter text (se guarda entre sesiones) ----------
 const tpInput = $('#teleprompter-text');
@@ -233,22 +443,18 @@ async function startRecording() {
     const showBubble = state.mode === 'screen-camera' && $('#bubble-cam').checked;
     const useTeleprompter = $('#teleprompter-enable').checked;
 
-    // Al grabar se cierra la prueba de burbuja
+    // Al grabar se cierra la prueba de burbuja y la vista previa libera la pantalla
     setBubbleTestUI(false);
+    stopStage();
 
     state.chunks = [];
 
     // Pantalla. Si se eligió una ventana, se graba la pantalla donde está (con la burbuja dentro)
     if (wantScreen) {
-      if (state.sourceId && state.sourceId.startsWith('window:')) {
+      // Con una ventana se graba solo esa ventana; la burbuja se añade al grabar
+      if (isWindowSource(state.sourceId)) {
         const displayId = await window.tnextloom.windowDisplay(state.sourceId);
-        const sources = await window.tnextloom.getSources();
-        const screenSource = sources.find(s => s.type === 'screen' && s.displayId === displayId)
-          || sources.find(s => s.type === 'screen');
-        if (screenSource) {
-          state.sourceId = screenSource.id;
-          state.sourceDisplayId = screenSource.displayId;
-        }
+        if (displayId) state.sourceDisplayId = displayId;
       }
       state.screenStream = await navigator.mediaDevices.getUserMedia({
         audio: false,
@@ -298,7 +504,21 @@ async function startRecording() {
 
     // El grabador empieza después de la cuenta atrás
     state.combinedStream = new MediaStream();
-    if (state.screenStream && useTeleprompter) {
+    if (state.screenStream && isWindowSource(state.sourceId)) {
+      // Ventana: se dibuja la ventana y encima la burbuja con la cámara
+      const layout = await getStageLayout(state.sourceId, state.sourceDisplayId, winStreamWidth(state.screenStream), winStreamHeight(state.screenStream));
+      let camStream = null;
+      if (showBubble) {
+        const camId = $('#camera-select').value;
+        camStream = await navigator.mediaDevices.getUserMedia({
+          video: camId ? { deviceId: { exact: camId } } : true,
+          audio: false
+        });
+      }
+      state.bubbleCamStream = camStream;
+      state.compositor = await startWindowCompositor(state.screenStream, camStream, layout);
+      state.compositor.stream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
+    } else if (state.screenStream && useTeleprompter) {
       // Se quita la franja del teleprompter de la grabación
       state.compositor = await startCompositor(state.screenStream, state.sourceDisplayId, TELEPROMPTER_STRIP_DIP);
       state.compositor.stream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
@@ -377,6 +597,70 @@ async function startCompositor(screenStream, displayId, stripDip) {
   };
 }
 
+// Grabación de una ventana: su contenido y, encima, la burbuja con la cámara.
+// layout viene de stage-layout (puntos de Electron): se pasa a píxeles del vídeo.
+async function startWindowCompositor(winStream, camStream, layout) {
+  const hidden = (el) => { el.muted = true; el.playsInline = true; el.style.cssText = 'position:fixed;left:-10000px;top:0;width:1px;height:1px'; document.body.appendChild(el); };
+  const video = document.createElement('video');
+  hidden(video);
+  video.srcObject = winStream;
+  await video.play();
+  if (!video.videoWidth) await new Promise(resolve => { video.onloadedmetadata = resolve; });
+
+  let cam = null;
+  if (camStream) {
+    cam = document.createElement('video');
+    hidden(cam);
+    cam.srcObject = camStream;
+    await cam.play().catch(() => {});
+  }
+
+  const vw = video.videoWidth;
+  const vh = video.videoHeight;
+  const k = vw / layout.width;          // píxeles del vídeo por punto
+  const d = layout.size * k;            // diámetro de la burbuja en píxeles
+  const bx = layout.x * k;
+  const by = layout.y * k;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = vw;
+  canvas.height = vh;
+  const ctx = canvas.getContext('2d');
+  const draw = () => {
+    ctx.drawImage(video, 0, 0, vw, vh);
+    if (cam && cam.readyState >= 2) {
+      const side = Math.min(cam.videoWidth, cam.videoHeight);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(bx + d / 2, by + d / 2, d / 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.translate(bx + d, by);
+      ctx.scale(-1, 1);
+      ctx.drawImage(cam, (cam.videoWidth - side) / 2, (cam.videoHeight - side) / 2, side, side, 0, 0, d, d);
+      ctx.restore();
+    }
+    if (cam) {
+      ctx.beginPath();
+      ctx.arc(bx + d / 2, by + d / 2, d / 2 - 2 * k, 0, Math.PI * 2);
+      ctx.lineWidth = 4 * k;
+      ctx.strokeStyle = '#6366f1';
+      ctx.stroke();
+    }
+  };
+  draw();
+  const timer = setInterval(draw, 1000 / 30);
+
+  return {
+    stream: canvas.captureStream(30),
+    stop: () => {
+      clearInterval(timer);
+      video.srcObject = null;
+      video.remove();
+      if (cam) { cam.srcObject = null; cam.remove(); }
+    }
+  };
+}
+
 function runCountdown() {
   return new Promise(resolve => {
     let count = 3;
@@ -418,6 +702,7 @@ async function stopRecording() {
   $('#recording-hud').classList.add('hidden');
   $('#btn-start-recording').disabled = false;
   window.tnextloom.recordingStopped();
+  refreshCameraPreview(); // vuelve a mostrar la fuente y la burbuja
 }
 
 function pauseRecording() {
@@ -450,13 +735,14 @@ function cleanupStreams() {
     state.compositor.stop();
     state.compositor = null;
   }
-  [state.screenStream, state.cameraStream, state.micStream, state.combinedStream].forEach(s => {
+  [state.screenStream, state.cameraStream, state.micStream, state.combinedStream, state.bubbleCamStream].forEach(s => {
     if (s) s.getTracks().forEach(t => t.stop());
   });
   state.screenStream = null;
   state.cameraStream = null;
   state.micStream = null;
   state.combinedStream = null;
+  state.bubbleCamStream = null;
 }
 
 async function onRecordingStopped() {

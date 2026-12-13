@@ -131,6 +131,18 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Ventana como fuente: se graba solo esa ventana** (Claude, 13/12/2026, pedido por el usuario). Sin commit ni release todavía.
+  - Vista previa y grabación con una ventana muestran solo esa ventana (`getUserMedia` con el id de la ventana). La burbuja se dibuja encima en `startWindowCompositor` (`app.js`), con la cámara; si la burbuja cae fuera de la ventana se mete en su borde.
+  - `stage-layout` (`main.js`) da el tamaño de la ventana en puntos y la posición de la burbuja dentro. Si Windows no da la posición de la ventana (`window-display`), `getStageLayout` supone que ocupa la pantalla.
+  - Con pantalla entera no cambia: se graba la pantalla con la franja del teleprompter recortada, como antes.
+  - Probado: vista previa con WhatsApp (solo la ventana, burbuja redonda dentro). Grabación de 5 s con WhatsApp: vídeo de 2862x1528, solo la ventana, con la burbuja en la esquina.
+  - Pendiente: la cámara de la burbuja se abre dos veces (burbuja y grabación); en esta prueba funcionó.
+
+- **Vista previa de la fuente con la burbuja y lista de ventanas** (Claude, 13/12/2026, pedido por el usuario). Sin commit ni release todavía.
+  - En modos con pantalla, la vista previa muestra en directo la pantalla de la fuente elegida (`refreshStage` en `app.js`) con la burbuja encima, en su posición real. La burbuja se arrastra en la vista previa y guarda la posición con `set-bubble-offset` (`main.js`); `bubble-layout` da el tamaño de la pantalla y la posición.
+  - La lista de fuentes se vuelve a leer al volver a la app y con el botón «Actualizar lista de ventanas». Se mantiene la fuente elegida, y se quitan la propia ventana y las ventanas sin nombre. Antes la lista se leía una sola vez al abrir la app, por eso no aparecían WhatsApp ni Claude.
+  - Probado: la lista muestra WhatsApp y Claude; la vista previa muestra la pantalla en directo. No probada la burbuja en la vista previa, porque la cámara estaba ocupada por otra instancia de la app.
+
 - **Versión 1.3.0: cortes, quitar silencios, exportación a 1080p y arreglos de la burbuja** (Claude, 13/12/2026, pedido por el usuario). Sin commit ni release todavía.
   - Ventana principal: se abre centrada, de hasta 1400x960 y sin maximizar, para que se vean todas las opciones (probado: sin scroll).
   - Burbuja: `thickFrame: false` y comprobación de tamaño para que no se deforme al mantener el ratón (probado con ratón real: sigue en 180 px). Sin grabar, el botón verde empieza la grabación (`bubble-start` → `start` en `onShortcut`).
