@@ -144,6 +144,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Fuentes en macOS: ventanas no aparecían** (Claude, 14/12/2026, pedido por el usuario). Probado por el usuario en un Mac M1: se instala bien, pero en Fuente solo sale la pantalla completa, aunque el permiso de grabación de pantalla está concedido (también tras Cmd+Q y reabrir). Causa probable: en macOS el código ocultaba las ventanas sin miniatura. Cambio en `src/main.js` (`get-sources`): en macOS ya no se descartan por miniatura (solo las ventanas sin nombre) y se escribe en consola el permiso y las fuentes encontradas. Windows no cambia. Commit `527e212`. DMG arm64 nuevo en la release `v1.4.1`. **Pendiente:** confirmar con el usuario; si sigue igual, leer la salida de la Terminal (`/Applications/TnextLoom.app/Contents/MacOS/TnextLoom`).
+
 - **Quitada la versión Intel de la release 1.4.1** (Claude, 14/12/2026, pedido por el usuario): se borraron `TnextLoom-1.4.1-x64.dmg` y `TnextLoom-1.4.1-x64.zip` de `v1.4.1`. Queda solo arm64 (Apple Silicon). Los Mac Intel no tienen versión en esta release. El flujo de GitHub sigue compilando x64 (no se ha cambiado).
 - **Por qué no se actualiza en Mac** (explicado al usuario, 14/12/2026): falta `latest-mac.yml` en la release (el actualizador de Mac lo necesita y el flujo no lo sube), y la app no está firmada, así que macOS no instala actualizaciones. Lo primero se puede resolver sin pagar; lo segundo exige cuenta de Apple Developer.
 
