@@ -103,8 +103,9 @@ Huecos del código actual. **Ninguno está aprobado todavía:** pregunta antes d
 4. **Idioma (incompleto):** el selector `settings-language` está deshabilitado. Solo hay español.
 5. **Firma y notarización de macOS (decisión pendiente del usuario):** sin cuenta de Apple Developer, la app sale sin firmar y en el Mac hay que abrirla con clic derecho → Abrir. Firmar y notarizar exige una cuenta de pago de Apple Developer y sus credenciales en secretos de GitHub. No se ha hecho. Sin firma, la actualización automática (`electron-updater`) no funciona en Mac: el usuario tendría que descargar cada versión a mano.
 6. **Compilación de macOS sin probar en un Mac:** el DMG y el ZIP solo se pueden generar en macOS (o en el flujo de GitHub Actions). Hasta que alguien lo ejecute, no está verificado.
-7. **Parámetro sin uso:** en `main.js`, el handler `get-sources` recibe `(opts)`, pero el primer argumento de `ipcMain.handle` es el evento. No rompe nada; conviene corregirlo.
-8. **Calidad:** no hay tests automáticos, ni lint, ni README para usuarios.
+7. **Grabar una ventana en macOS (sin resolver):** `getWindowRect` en `main.js` usa PowerShell y `user32.dll`, así que solo funciona en Windows. En Mac no se conoce la posición de la ventana, y `windowGeometry` devuelve `null`. Hay que comprobar qué graba entonces y dar una alternativa para Mac (por ejemplo, leer la ventana con las APIs de macOS). No se ha probado.
+8. **Parámetro sin uso:** en `main.js`, el handler `get-sources` recibe `(opts)`, pero el primer argumento de `ipcMain.handle` es el evento. No rompe nada; conviene corregirlo.
+9. **Calidad:** no hay tests automáticos, ni lint, ni README para usuarios.
 
 Cuando el usuario apruebe uno, muévelo a la sección 4 mientras se trabaja y, al terminar, al historial. Si se cambia algo de esta lista, actualiza esta sección.
 
