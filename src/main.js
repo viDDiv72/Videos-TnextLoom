@@ -462,8 +462,10 @@ ipcMain.handle('get-sources', async () => {
 
 // Una ventana no dice en qué pantalla está. Se busca su posición con Windows y se devuelve
 // la pantalla donde está su centro. Así se graba esa pantalla, con la burbuja y el teleprompter.
-// Rectángulo de una ventana en píxeles físicos (Windows): { l, t, r, b } o null
+// Rectángulo de una ventana: { l, t, r, b } o null.
+// Windows: píxeles físicos (PowerShell + user32). macOS: puntos (CGWindowList vía JXA).
 function getWindowRect(hwnd) {
+  if (process.platform === 'darwin') return getWindowRectMac(hwnd);
   const script = [
     'Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices;',
     'public class TnlRect { [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }',
@@ -480,18 +482,44 @@ function getWindowRect(hwnd) {
   });
 }
 
+// macOS: CoreGraphics da la lista de ventanas con su número (el mismo que usa desktopCapturer)
+// y su rectángulo en puntos, con el origen arriba a la izquierda, igual que Electron.
+// Leer posiciones no pide permiso de grabación de pantalla.
+function getWindowRectMac(windowNumber) {
+  const id = Number(windowNumber);
+  if (!Number.isInteger(id)) return Promise.resolve(null);
+  const script = `(function () {
+    ObjC.import('CoreGraphics');
+    var id = ${id};
+    var list = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, $.kCGNullWindowID));
+    var w = list.find(function (x) { return x.kCGWindowNumber === id; });
+    var b = w ? w.kCGWindowBounds : null;
+    return b ? [b.X, b.Y, b.X + b.Width, b.Y + b.Height].join(',') : '';
+  })()`;
+  return new Promise((resolve) => {
+    execFile('osascript', ['-l', 'JavaScript', '-e', script], { timeout: 15000 }, (err, stdout) => {
+      if (err || !stdout || !stdout.trim()) return resolve(null);
+      const [l, t, r, b] = stdout.trim().split(',').map(Number);
+      if ([l, t, r, b].some(Number.isNaN)) return resolve(null);
+      resolve({ l, t, r, b });
+    });
+  });
+}
+
 // Ventana en puntos de Electron: pantalla donde está su centro y su tamaño
 async function windowGeometry(sourceId) {
   const m = /^window:(\d+):/.exec(sourceId || '');
   if (!m) return null;
   const rect = await getWindowRect(m[1]);
   if (!rect || rect.r - rect.l <= 0 || rect.b - rect.t <= 0) return null;
-  const primaryScale = screen.getPrimaryDisplay().scaleFactor || 1;
+  // En Windows el rectángulo viene en píxeles físicos; en macOS ya viene en puntos.
+  const mac = process.platform === 'darwin';
+  const unit = mac ? 1 : (screen.getPrimaryDisplay().scaleFactor || 1);
   const center = screen.getDisplayNearestPoint({
-    x: Math.round((rect.l + rect.r) / 2 / primaryScale),
-    y: Math.round((rect.t + rect.b) / 2 / primaryScale)
+    x: Math.round((rect.l + rect.r) / 2 / unit),
+    y: Math.round((rect.t + rect.b) / 2 / unit)
   });
-  const s = center.scaleFactor || primaryScale;
+  const s = mac ? 1 : (center.scaleFactor || unit);
   return {
     display: center,
     left: rect.l / s,

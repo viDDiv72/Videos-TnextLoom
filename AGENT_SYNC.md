@@ -103,7 +103,7 @@ Huecos del código actual. **Ninguno está aprobado todavía:** pregunta antes d
 4. **Idioma (incompleto):** el selector `settings-language` está deshabilitado. Solo hay español.
 5. **Firma y notarización de macOS (decisión pendiente del usuario):** sin cuenta de Apple Developer, la app sale sin firmar y en el Mac hay que abrirla con clic derecho → Abrir. Firmar y notarizar exige una cuenta de pago de Apple Developer y sus credenciales en secretos de GitHub. No se ha hecho. Sin firma, la actualización automática (`electron-updater`) no funciona en Mac: el usuario tendría que descargar cada versión a mano.
 6. **Compilación de macOS sin probar en un Mac:** el DMG y el ZIP solo se pueden generar en macOS (o en el flujo de GitHub Actions). Hasta que alguien lo ejecute, no está verificado.
-7. **Grabar una ventana en macOS (sin resolver):** `getWindowRect` en `main.js` usa PowerShell y `user32.dll`, así que solo funciona en Windows. En Mac no se conoce la posición de la ventana, y `windowGeometry` devuelve `null`. Hay que comprobar qué graba entonces y dar una alternativa para Mac (por ejemplo, leer la ventana con las APIs de macOS). No se ha probado.
+7. **Grabar una ventana en macOS (escrito, sin probar en Mac):** `getWindowRect` en `main.js` usa PowerShell en Windows y, en macOS, `getWindowRectMac` lee la ventana con `osascript` (JXA) y CoreGraphics (`CGWindowListCopyWindowInfo`). Busca la ventana por su número (el que va en el id `window:<n>:0` de desktopCapturer) y devuelve su rectángulo en puntos. **Pendiente:** comprobar en un Mac que el id coincide con `kCGWindowNumber`, que la burbuja y el teleprompter caen en la posición correcta, y que `osascript` no muestra avisos de permisos.
 8. **Parámetro sin uso:** en `main.js`, el handler `get-sources` recibe `(opts)`, pero el primer argumento de `ipcMain.handle` es el evento. No rompe nada; conviene corregirlo.
 9. **Calidad:** no hay tests automáticos, ni lint, ni README para usuarios.
 
@@ -141,6 +141,8 @@ npm run build:win  # instalador NSIS en dist/
 ---
 
 ## 7. Historial (lo último arriba)
+
+- **Grabar ventana en macOS** (Claude, 14/12/2026, pedido por el usuario): `src/main.js`. Nueva función `getWindowRectMac` (CoreGraphics vía `osascript`); `windowGeometry` usa puntos en macOS y píxeles físicos en Windows. Windows no cambia. Verificado solo la sintaxis (`node --check`) y el parseo del resultado; **no probado en un Mac**.
 
 - **Preparación para macOS** (Claude, 14/12/2026, pedido por el usuario): `assets/icon.icns` creado con `build-icns.js` desde los PNG existentes. `package.json`: `mac` con DMG y ZIP en x64 y arm64, `hardenedRuntime`, `entitlements`, textos de permiso de cámara y micrófono; `build` usa la plataforma actual. Nuevos: `build/entitlements.mac.plist` y `.github/workflows/build-mac.yml`. Corregido en el mismo cambio: el DMG de Intel llevaría el FFmpeg de Apple Silicon; el flujo ahora cambia FFmpeg antes de compilar x64, y los targets de `package.json` no fijan arquitectura (la fija el flag de cada paso). Durante el trabajo `build-icon.js` regeneró iconos que no eran los del repo; se restauraron con `git checkout` antes de subir nada. **Pendiente:** ejecutar el workflow y probar el DMG en un Mac; decidir sobre firma y notarización (sección 5).
 
