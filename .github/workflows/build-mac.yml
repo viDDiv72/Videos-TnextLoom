@@ -1,8 +1,10 @@
 name: Compilar para macOS
 
-# Compila TnextLoom para macOS (Intel y Apple Silicon) en un Mac de GitHub.
-# Se puede lanzar a mano desde Actions, o al subir una etiqueta v* (por ejemplo v1.0.0).
-# Como no hay certificado de Apple, la app sale sin firmar ni notarizar (ver AGENT_SYNC.md).
+# Compila TnextLoom para macOS en un Mac de GitHub: primero Apple Silicon (arm64)
+# y después Intel (x64). Cada una lleva su propio FFmpeg, porque ffmpeg-static
+# descarga el binario según la arquitectura de la máquina que instala.
+# Se lanza a mano desde Actions, o al subir una etiqueta v* (por ejemplo v1.4.1).
+# Sin certificado de Apple, la app sale sin firmar ni notarizar (ver AGENT_SYNC.md).
 
 on:
   workflow_dispatch:
@@ -26,14 +28,22 @@ jobs:
           node-version: 20
           cache: npm
 
-      - name: Instalar dependencias
+      - name: Instalar dependencias (FFmpeg para arm64)
         run: npm ci
 
-      - name: Compilar DMG y ZIP para macOS
+      - name: Compilar DMG y ZIP para Apple Silicon (arm64)
         env:
           # Sin certificado de Apple: no buscar ninguno en el llavero.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run build:mac
+        run: npx electron-builder --mac dmg zip --arm64
+
+      - name: Cambiar FFmpeg a x64 y compilar para Intel
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          npm_config_arch: x64
+        run: |
+          npm rebuild ffmpeg-static
+          npx electron-builder --mac dmg zip --x64
 
       - name: Subir los instaladores como artefactos
         uses: actions/upload-artifact@v4

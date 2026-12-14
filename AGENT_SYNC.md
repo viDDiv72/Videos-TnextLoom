@@ -101,7 +101,7 @@ Huecos del código actual. **Ninguno está aprobado todavía:** pregunta antes d
 2. **Transcripción:** eliminada por decisión del usuario (no se quiere).
 3. **Cambiar carpeta de grabaciones (incompleto):** el botón solo cambia el campo de texto. Hace falta guardar la ruta y usarla al arrancar (`recordingsDir` en `main.js` se fija al iniciar).
 4. **Idioma (incompleto):** el selector `settings-language` está deshabilitado. Solo hay español.
-5. **Firma y notarización de macOS (decisión pendiente del usuario):** sin cuenta de Apple Developer, la app sale sin firmar y en el Mac hay que abrirla con clic derecho → Abrir. Firmar y notarizar exige una cuenta de pago de Apple Developer y sus credenciales en secretos de GitHub. No se ha hecho.
+5. **Firma y notarización de macOS (decisión pendiente del usuario):** sin cuenta de Apple Developer, la app sale sin firmar y en el Mac hay que abrirla con clic derecho → Abrir. Firmar y notarizar exige una cuenta de pago de Apple Developer y sus credenciales en secretos de GitHub. No se ha hecho. Sin firma, la actualización automática (`electron-updater`) no funciona en Mac: el usuario tendría que descargar cada versión a mano.
 6. **Compilación de macOS sin probar en un Mac:** el DMG y el ZIP solo se pueden generar en macOS (o en el flujo de GitHub Actions). Hasta que alguien lo ejecute, no está verificado.
 7. **Parámetro sin uso:** en `main.js`, el handler `get-sources` recibe `(opts)`, pero el primer argumento de `ipcMain.handle` es el evento. No rompe nada; conviene corregirlo.
 8. **Calidad:** no hay tests automáticos, ni lint, ni README para usuarios.
@@ -122,7 +122,7 @@ npm run build:win  # instalador NSIS en dist/
 **Cada sistema compila lo suyo:**
 - En Windows: `npm run build:win` (instalador `.exe`).
 - macOS (DMG y ZIP, Intel y Apple Silicon): **no se puede desde Windows**. Hay dos caminos:
-  1. En GitHub: Actions → *Compilar para macOS* → *Run workflow*. Los instaladores salen como artefacto descargable. También se compila al subir una etiqueta `v*`.
+  1. En GitHub: Actions → *Compilar para macOS* → *Run workflow*. Los instaladores salen como artefacto descargable. También se compila al subir una etiqueta `v*`. El flujo compila primero arm64 y luego x64, cambiando FFmpeg (`npm rebuild ffmpeg-static` con `npm_config_arch=x64`), porque `ffmpeg-static` baja el binario de la arquitectura de la máquina; un solo `npm ci` daría un FFmpeg que no sirve en la otra arquitectura.
   2. En un Mac con Node 20: `npm ci` y `npm run build:mac`.
 - Icono de macOS: `node build-icns.js` regenera `assets/icon.icns` desde los PNG. Ya está creado.
 - `npm run build` usa la plataforma actual (sin mezclar Windows y macOS).
@@ -141,7 +141,7 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
-- **Preparación para macOS** (Claude, 14/12/2026, pedido por el usuario): `assets/icon.icns` creado con `build-icns.js` desde los PNG existentes. `package.json`: `mac` con DMG y ZIP en x64 y arm64, `hardenedRuntime`, `entitlements`, textos de permiso de cámara y micrófono; `build` usa la plataforma actual. Nuevos: `build/entitlements.mac.plist` y `.github/workflows/build-mac.yml`. Durante el trabajo `build-icon.js` regeneró iconos que no eran los del repo; se restauraron con `git checkout` antes de subir nada. **Pendiente:** ejecutar el workflow y probar el DMG en un Mac; decidir sobre firma y notarización (sección 5).
+- **Preparación para macOS** (Claude, 14/12/2026, pedido por el usuario): `assets/icon.icns` creado con `build-icns.js` desde los PNG existentes. `package.json`: `mac` con DMG y ZIP en x64 y arm64, `hardenedRuntime`, `entitlements`, textos de permiso de cámara y micrófono; `build` usa la plataforma actual. Nuevos: `build/entitlements.mac.plist` y `.github/workflows/build-mac.yml`. Corregido en el mismo cambio: el DMG de Intel llevaría el FFmpeg de Apple Silicon; el flujo ahora cambia FFmpeg antes de compilar x64, y los targets de `package.json` no fijan arquitectura (la fija el flag de cada paso). Durante el trabajo `build-icon.js` regeneró iconos que no eran los del repo; se restauraron con `git checkout` antes de subir nada. **Pendiente:** ejecutar el workflow y probar el DMG en un Mac; decidir sobre firma y notarización (sección 5).
 
 - **Logo nuevo** (Claude, 13/12/2026). Degradado índigo-cian, triángulo de reproducción, barra de línea de tiempo y punto rojo de grabación. Cambiado en `assets/icon.svg`, `assets/icon-256.png`, `assets/icon-512.png`, `assets/icon.ico` (usado por el instalador) y en la cabecera de `src/renderer/index.html`. Sin commit todavía.
 - **Editor: más opciones** (Claude, 13/12/2026, puntos 1 a 4 aprobados por el usuario). Sin commit ni release todavía.
