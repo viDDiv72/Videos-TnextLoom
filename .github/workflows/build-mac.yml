@@ -1,0 +1,45 @@
+name: Compilar para macOS
+
+# Compila TnextLoom para macOS (Intel y Apple Silicon) en un Mac de GitHub.
+# Se puede lanzar a mano desde Actions, o al subir una etiqueta v* (por ejemplo v1.0.0).
+# Como no hay certificado de Apple, la app sale sin firmar ni notarizar (ver AGENT_SYNC.md).
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  build-mac:
+    runs-on: macos-14
+    steps:
+      - name: Descargar el código
+        uses: actions/checkout@v4
+
+      - name: Instalar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar DMG y ZIP para macOS
+        env:
+          # Sin certificado de Apple: no buscar ninguno en el llavero.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run build:mac
+
+      - name: Subir los instaladores como artefactos
+        uses: actions/upload-artifact@v4
+        with:
+          name: TnextLoom-macOS
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
