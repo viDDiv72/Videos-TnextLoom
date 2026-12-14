@@ -125,7 +125,7 @@ npm run build:win  # instalador NSIS en dist/
 **Cada sistema compila lo suyo:**
 - En Windows: `npm run build:win` (instalador `.exe`).
 - macOS (DMG y ZIP, Intel y Apple Silicon): **no se puede desde Windows**. Hay dos caminos:
-  1. En GitHub: Actions → *Compilar para macOS* → *Run workflow*. Los instaladores salen como artefacto descargable. También se compila al subir una etiqueta `v*`. El flujo compila primero arm64 y luego x64, cambiando FFmpeg (`npm rebuild ffmpeg-static` con `npm_config_arch=x64`), porque `ffmpeg-static` baja el binario de la arquitectura de la máquina; un solo `npm ci` daría un FFmpeg que no sirve en la otra arquitectura.
+  1. En GitHub: Actions → *Compilar para macOS* → *Run workflow*. Los instaladores salen como artefacto descargable. También se compila al subir una etiqueta `v*`. El flujo compila solo arm64 (Apple Silicon). Si algún día hace falta Intel (x64), hay que añadir un paso que cambie FFmpeg (`npm rebuild ffmpeg-static` con `npm_config_arch=x64`) antes de compilar, porque `ffmpeg-static` baja el binario de la arquitectura de la máquina; un solo `npm ci` daría un FFmpeg que no sirve en la otra arquitectura.
   2. En un Mac con Node 20: `npm ci` y `npm run build:mac`.
 - Icono de macOS: `node build-icns.js` regenera `assets/icon.icns` desde los PNG. Ya está creado.
 - `npm run build` usa la plataforma actual (sin mezclar Windows y macOS).
