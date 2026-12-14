@@ -1944,6 +1944,8 @@ $('#btn-check-updates').addEventListener('click', async () => {
   btn.disabled = false;
   if (r.status === 'none') {
     status.textContent = `Ya tienes la última versión (${r.current}).`;
+  } else if (r.status === 'available' && r.manual) {
+    status.textContent = `Hay una versión nueva (${r.latest}). Descárgala desde GitHub cuando quieras.`;
   } else if (r.status === 'available') {
     status.textContent = `Hay una versión nueva (${r.latest}). Se está descargando; te avisaremos para reiniciar.`;
   } else if (r.status === 'dev') {

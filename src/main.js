@@ -365,9 +365,60 @@ async function askToRestart(info) {
   if (response === 0) autoUpdater.quitAndInstall();
 }
 
+// macOS sin firmar: no hay actualización automática, solo se avisa de que hay versión nueva
+const UPDATE_REPO = 'viDDiv72/Videos-TnextLoom';
+let macNotifiedVersion = null;
+
+function isNewerVersion(latest, current) {
+  const a = latest.split('.').map(Number);
+  const b = current.split('.').map(Number);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) > (b[i] || 0)) return true;
+    if ((a[i] || 0) < (b[i] || 0)) return false;
+  }
+  return false;
+}
+
+// Consulta pública de la última release (no necesita sesión ni token)
+async function checkMacUpdate() {
+  const res = await fetch(`https://api.github.com/repos/${UPDATE_REPO}/releases/latest`, {
+    headers: { 'User-Agent': 'TnextLoom', Accept: 'application/vnd.github+json' }
+  });
+  if (!res.ok) throw new Error(`GitHub respondió ${res.status}`);
+  const data = await res.json();
+  const latest = String(data.tag_name || '').replace(/^v/, '');
+  if (!latest || !isNewerVersion(latest, APP_VERSION)) return { status: 'none', current: APP_VERSION };
+  return { status: 'available', current: APP_VERSION, latest, manual: true };
+}
+
+function setupMacUpdateNotice() {
+  const check = async () => {
+    try {
+      const r = await checkMacUpdate();
+      if (r.status === 'available' && macNotifiedVersion !== r.latest) {
+        macNotifiedVersion = r.latest;
+        const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+        await dialog.showMessageBox(win, {
+          type: 'info',
+          buttons: ['Entendido'],
+          defaultId: 0,
+          title: 'Actualización disponible',
+          message: `Hay una versión nueva de TnextLoom (${r.latest}).`,
+          detail: `Tienes la ${APP_VERSION}.`
+        });
+      }
+    } catch (err) {
+      console.warn('Error al comprobar actualizaciones:', err.message);
+    }
+  };
+  check();
+  setInterval(check, 6 * 60 * 60 * 1000);
+}
+
 function setupAutoUpdate() {
   // En desarrollo (npm start) no se comprueba nada
   if (!app.isPackaged) return;
+  if (process.platform === 'darwin') return setupMacUpdateNotice();
 
   autoUpdater.autoDownload = true;
   autoUpdater.autoInstallOnAppQuit = true;
@@ -393,6 +444,13 @@ function setupAutoUpdate() {
 ipcMain.handle('check-updates', async () => {
   const current = APP_VERSION;
   if (!app.isPackaged) return { status: 'dev', current };
+  if (process.platform === 'darwin') {
+    try {
+      return await checkMacUpdate();
+    } catch (err) {
+      return { status: 'error', current, error: err.message };
+    }
+  }
   try {
     const result = await autoUpdater.checkForUpdates();
     const latest = result && result.updateInfo ? result.updateInfo.version : null;
