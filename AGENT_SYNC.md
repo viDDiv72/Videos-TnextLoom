@@ -113,6 +113,8 @@ Cuando el usuario apruebe uno, muévelo a la sección 4 mientras se trabaja y, a
 
 ## 6. Cosas que hay que saber
 
+**Pruebas en macOS:** el checklist paso a paso está en [docs/PRUEBAS-MAC.md](docs/PRUEBAS-MAC.md). Úsalo siempre que se pruebe una versión de Mac, y pasa el resultado al historial.
+
 **Ejecutar y compilar**
 ```powershell
 cd "C:\Users\viD\Documents\Rea_Originalabs\Videos TNextLoom\TnextLoom"
@@ -141,6 +143,8 @@ npm run build:win  # instalador NSIS en dist/
 ---
 
 ## 7. Historial (lo último arriba)
+
+- **Checklist de pruebas para Mac** (Claude, 14/12/2026, pedido por el usuario): `docs/PRUEBAS-MAC.md`. 11 bloques: instalación, permisos, pantalla, cámara, ventana (⚠️ sin probar), teleprompter, editor y exportación, biblioteca, ajustes, Dock y cierre, arquitectura. Ningún punto se ha probado todavía en un Mac.
 
 - **Grabar ventana en macOS** (Claude, 14/12/2026, pedido por el usuario): `src/main.js`. Nueva función `getWindowRectMac` (CoreGraphics vía `osascript`); `windowGeometry` usa puntos en macOS y píxeles físicos en Windows. Windows no cambia. Verificado solo la sintaxis (`node --check`) y el parseo del resultado; **no probado en un Mac**.
 
