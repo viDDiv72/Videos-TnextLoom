@@ -35,7 +35,7 @@ jobs:
         env:
           # Sin certificado de Apple: no buscar ninguno en el llavero.
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npx electron-builder --mac dmg zip --arm64
+        run: npx electron-builder --mac dmg zip --arm64 --publish never
 
       - name: Cambiar FFmpeg a x64 y compilar para Intel
         env:
@@ -43,7 +43,7 @@ jobs:
           npm_config_arch: x64
         run: |
           npm rebuild ffmpeg-static
-          npx electron-builder --mac dmg zip --x64
+          npx electron-builder --mac dmg zip --x64 --publish never
 
       - name: Subir los instaladores como artefactos
         uses: actions/upload-artifact@v4
