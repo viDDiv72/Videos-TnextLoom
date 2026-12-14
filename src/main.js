@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, screen, globalShortcut } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, dialog, shell, screen, globalShortcut, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
@@ -447,9 +447,19 @@ ipcMain.handle('get-sources', async () => {
     types: ['screen', 'window'],
     thumbnailSize: { width: 320, height: 200 }
   });
+  const mac = process.platform === 'darwin';
+  if (mac) {
+    // Diagnóstico en macOS: se ve en la Terminal si se abre la app desde /Applications/TnextLoom.app/Contents/MacOS/TnextLoom
+    const screens = sources.filter(s => s.id.startsWith('screen:'));
+    const wins = sources.filter(s => !s.id.startsWith('screen:'));
+    console.log(`[fuentes] permiso de pantalla: ${systemPreferences.getMediaAccessStatus('screen')}`);
+    console.log(`[fuentes] pantallas: ${screens.length} · ventanas: ${wins.length} · ventanas sin miniatura: ${wins.filter(s => s.thumbnail.isEmpty()).length}`);
+    wins.forEach(s => console.log(`[fuentes] ventana: "${s.name}" (${s.id}) miniatura=${s.thumbnail.isEmpty() ? 'no' : 'si'}`));
+  }
   return sources
-    // Las ventanas sin imagen son ventanas ocultas de las aplicaciones: no se ofrecen
-    .filter(s => s.id.startsWith('screen:') || !s.thumbnail.isEmpty())
+    // En Windows, las ventanas sin imagen son ventanas ocultas de las aplicaciones: no se ofrecen.
+    // En macOS no se descarta por miniatura (solo las ventanas sin nombre), para ver todas las ventanas.
+    .filter(s => s.id.startsWith('screen:') || (mac ? s.name.trim() !== '' : !s.thumbnail.isEmpty()))
     .map(s => ({
       id: s.id,
       // WhatsApp, por ejemplo, pone el número de mensajes en el título: "WhatsApp (1)"
