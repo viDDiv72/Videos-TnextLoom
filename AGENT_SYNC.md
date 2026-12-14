@@ -144,6 +144,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Instaladores de macOS en la release 1.4.1** (Claude, 14/12/2026, pedido por el usuario): subidos a la release existente `v1.4.1` (no se creó otra, para no tocar el `latest.yml` que usa Windows). Archivos: `TnextLoom-1.4.1-arm64.dmg`, `TnextLoom-1.4.1-arm64.zip`, `TnextLoom-1.4.1-x64.dmg`, `TnextLoom-1.4.1-x64.zip`. Enlace: https://github.com/viDDiv72/Videos-TnextLoom/releases/tag/v1.4.1 . Se añadió una nota de Mac en la descripción. No hay `latest-mac.yml`, así que la actualización automática en Mac no está preparada.
+
 - **Workflow de macOS compila** (Claude, 14/12/2026): ejecución https://github.com/viDDiv72/Videos-TnextLoom/actions/runs/49264418401 terminada bien (2 min 47 s). Artefacto `TnextLoom-macOS` (546 MB, sin caducar) con DMG y ZIP de arm64 y x64. Antes falló al intentar publicar en GitHub: se añadió `--publish never` (commit `60b4fb9`). **Pendiente:** probar los instaladores en un Mac con `docs/PRUEBAS-MAC.md`. Sin firma: en el Mac, abrir con clic derecho → Abrir.
 
 - **Workflow de macOS lanzado** (Claude, 14/12/2026, pedido por el usuario): la primera ejecución se canceló en 3 s porque la etiqueta `macos-14` no está disponible para esta cuenta; se cambió a `macos-latest`. Segunda ejecución en curso: https://github.com/viDDiv72/Videos-TnextLoom/actions/runs/49261941940. Pendiente: revisar si compila y, si sale, probar el DMG con `docs/PRUEBAS-MAC.md`.
