@@ -67,7 +67,8 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 | `src/renderer/overlay.html` | Ventana de la burbuja de cámara (redonda, arrastrable) |
 | `src/renderer/teleprompter.html` | Ventana del teleprompter (texto, velocidad, tamaño, espacio para pausar) |
 | `src/renderer/styles.css` | Estilos |
-| `assets/` | Iconos: `icon.ico` (Windows), `icon.icns` (macOS), `icon.svg` y PNG |
+| `assets/` | Iconos: `icon.ico` (Windows), `icon.icns` (macOS), `icon-1024.png` (maestro), `icon-512.png` e `icon-256.png`. `icon.svg` es del icono antiguo, ya no se usa |
+| `src/renderer/logo.png` | Logo que se muestra en la barra superior de la app (copia del icono) |
 | `build-icon.js` | Regenera `icon.ico`, PNG y SVG. **Cuidado:** sustituye los iconos del repo por una versión más simple; no lo ejecutes sin aprobación |
 | `build-icns.js` | Crea `assets/icon.icns` a partir de `icon-256.png` e `icon-512.png`. No toca otros iconos |
 | `build/entitlements.mac.plist` | Permisos de macOS para la app firmada: cámara, micrófono y Electron |
@@ -100,7 +101,7 @@ Huecos del código actual. **Ninguno está aprobado todavía:** pregunta antes d
 1. **Recorte y efectos:** resuelto en la sección 7 (exportar con FFmpeg). Pendiente: los comentarios no se desplazan si se recorta el inicio del vídeo, y los efectos no se pueden editar una vez creados (solo cambiar tiempos o borrar).
 2. **Transcripción:** eliminada por decisión del usuario (no se quiere).
 3. **Cambiar carpeta de grabaciones (incompleto):** el botón solo cambia el campo de texto. Hace falta guardar la ruta y usarla al arrancar (`recordingsDir` en `main.js` se fija al iniciar).
-4. **Idioma (incompleto):** el selector `settings-language` está deshabilitado. Solo hay español.
+4. **Idioma:** la app solo está en español. No hay selector de idioma (se quitó de Ajustes). Añadir otros idiomas sería un trabajo nuevo, no algo a medias.
 5. **Firma y notarización de macOS (decisión pendiente del usuario):** sin cuenta de Apple Developer, la app sale sin firmar y en el Mac hay que abrirla con clic derecho → Abrir. Firmar y notarizar exige una cuenta de pago de Apple Developer y sus credenciales en secretos de GitHub. No se ha hecho. Sin firma, la actualización automática (`electron-updater`) no funciona en Mac: el usuario tendría que descargar cada versión a mano.
 6. **Compilación de macOS sin probar en un Mac:** el DMG y el ZIP solo se pueden generar en macOS (o en el flujo de GitHub Actions). Hasta que alguien lo ejecute, no está verificado.
 7. **Grabar una ventana en macOS (escrito, sin probar en Mac):** `getWindowRect` en `main.js` usa PowerShell en Windows y, en macOS, `getWindowRectMac` lee la ventana con `osascript` (JXA) y CoreGraphics (`CGWindowListCopyWindowInfo`). Busca la ventana por su número (el que va en el id `window:<n>:0` de desktopCapturer) y devuelve su rectángulo en puntos. **Pendiente:** comprobar en un Mac que el id coincide con `kCGWindowNumber`, que la burbuja y el teleprompter caen en la posición correcta, y que `osascript` no muestra avisos de permisos.
@@ -127,7 +128,7 @@ npm run build:win  # instalador NSIS en dist/
 - macOS (DMG y ZIP, Intel y Apple Silicon): **no se puede desde Windows**. Hay dos caminos:
   1. En GitHub: Actions → *Compilar para macOS* → *Run workflow*. Los instaladores salen como artefacto descargable. También se compila al subir una etiqueta `v*`. El flujo compila solo arm64 (Apple Silicon). Si algún día hace falta Intel (x64), hay que añadir un paso que cambie FFmpeg (`npm rebuild ffmpeg-static` con `npm_config_arch=x64`) antes de compilar, porque `ffmpeg-static` baja el binario de la arquitectura de la máquina; un solo `npm ci` daría un FFmpeg que no sirve en la otra arquitectura.
   2. En un Mac con Node 20: `npm ci` y `npm run build:mac`.
-- Icono de macOS: `node build-icns.js` regenera `assets/icon.icns` desde los PNG. Ya está creado.
+- Icono de macOS: `assets/icon.icns` ya es el icono nuevo (versión brillante). Se generó con Pillow desde `assets/icon-1024.png`. `build-icns.js` solo sirve si se quiere regenerar desde los PNG de 256 y 512, y solo crea esos dos tamaños.
 - `npm run build` usa la plataforma actual (sin mezclar Windows y macOS).
 
 **Estado de la última compilación:** existe un instalador local `TnextLoom Setup 1.0.0.exe` en `dist/` (no está en el repo).
@@ -144,7 +145,13 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
-- **Fuentes en macOS: ventanas no aparecían** (Claude, 14/12/2026, pedido por el usuario). Probado por el usuario en un Mac M1: se instala bien, pero en Fuente solo sale la pantalla completa, aunque el permiso de grabación de pantalla está concedido (también tras Cmd+Q y reabrir). Causa probable: en macOS el código ocultaba las ventanas sin miniatura. Cambio en `src/main.js` (`get-sources`): en macOS ya no se descartan por miniatura (solo las ventanas sin nombre) y se escribe en consola el permiso y las fuentes encontradas. Windows no cambia. Commit `527e212`. DMG arm64 nuevo en la release `v1.4.1`. **Pendiente:** confirmar con el usuario; si sigue igual, leer la salida de la Terminal (`/Applications/TnextLoom.app/Contents/MacOS/TnextLoom`).
+- **Icono nuevo y versión 1.4.3** (Claude, 14/12/2026, pedido por el usuario). Icono brillante en `assets/` (`icon.ico`, `icon.icns`, PNG) y en el logo de la barra (`src/renderer/logo.png`). Release `v1.4.3` con instalador de Windows y DMG/ZIP de Mac. El icono se ve bien en Windows tras refrescar la caché de iconos (`ie4uinit.exe -ClearIconCache`).
+- **Aviso de versión nueva en Mac** (Claude, 14/12/2026, pedido por el usuario). En Mac sin firmar no hay actualización automática. La app consulta la última release pública de GitHub al arrancar y cada 6 horas, y muestra un aviso si hay una versión más nueva (no abre ninguna página). En Ajustes, «Buscar actualizaciones» hace lo mismo. Windows no cambia. Commit `2daabc3`.
+- **Versión 1.4.2 publicada** (Claude, 14/12/2026, pedido por el usuario): Windows y Mac (arm64) en la release `v1.4.2`, que pasa a ser la última. El build de Mac sale del workflow con la etiqueta `v1.4.2`.
+- **Build de Mac 1.4.3 en cola:** GitHub canceló dos veces el job de macOS por falta de runners (sin llegar a ejecutarse). La tercera vez funcionó.
+- **Quitado el selector de idioma (documentación corregida)** (Claude, 14/12/2026): el apunte que decía que el selector estaba deshabilitado estaba desactualizado. No existe; la app solo está en español.
+
+- **Fuentes en macOS: ventanas no aparecían** (Claude, 14/12/2026, pedido por el usuario). Probado por el usuario en un Mac M1: se instala bien, pero en Fuente solo sale la pantalla completa, aunque el permiso de grabación de pantalla está concedido (también tras Cmd+Q y reabrir). Causa probable: en macOS el código ocultaba las ventanas sin miniatura. Cambio en `src/main.js` (`get-sources`): en macOS ya no se descartan por miniatura (solo las ventanas sin nombre) y se escribe en consola el permiso y las fuentes encontradas. Windows no cambia. Commit `527e212`. DMG arm64 nuevo en la release `v1.4.1`. **Confirmado por el usuario:** ya funciona bien en su Mac M1.
 
 - **Quitada la versión Intel de la release 1.4.1** (Claude, 14/12/2026, pedido por el usuario): se borraron `TnextLoom-1.4.1-x64.dmg` y `TnextLoom-1.4.1-x64.zip` de `v1.4.1`. Queda solo arm64 (Apple Silicon). Los Mac Intel no tienen versión en esta release. El flujo de GitHub sigue compilando x64 (no se ha cambiado).
 - **Por qué no se actualiza en Mac** (explicado al usuario, 14/12/2026): falta `latest-mac.yml` en la release (el actualizador de Mac lo necesita y el flujo no lo sube), y la app no está firmada, así que macOS no instala actualizaciones. Lo primero se puede resolver sin pagar; lo segundo exige cuenta de Apple Developer.
