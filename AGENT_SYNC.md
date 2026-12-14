@@ -144,6 +144,9 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Quitada la versión Intel de la release 1.4.1** (Claude, 14/12/2026, pedido por el usuario): se borraron `TnextLoom-1.4.1-x64.dmg` y `TnextLoom-1.4.1-x64.zip` de `v1.4.1`. Queda solo arm64 (Apple Silicon). Los Mac Intel no tienen versión en esta release. El flujo de GitHub sigue compilando x64 (no se ha cambiado).
+- **Por qué no se actualiza en Mac** (explicado al usuario, 14/12/2026): falta `latest-mac.yml` en la release (el actualizador de Mac lo necesita y el flujo no lo sube), y la app no está firmada, así que macOS no instala actualizaciones. Lo primero se puede resolver sin pagar; lo segundo exige cuenta de Apple Developer.
+
 - **Instaladores de macOS en la release 1.4.1** (Claude, 14/12/2026, pedido por el usuario): subidos a la release existente `v1.4.1` (no se creó otra, para no tocar el `latest.yml` que usa Windows). Archivos: `TnextLoom-1.4.1-arm64.dmg`, `TnextLoom-1.4.1-arm64.zip`, `TnextLoom-1.4.1-x64.dmg`, `TnextLoom-1.4.1-x64.zip`. Enlace: https://github.com/viDDiv72/Videos-TnextLoom/releases/tag/v1.4.1 . Se añadió una nota de Mac en la descripción. No hay `latest-mac.yml`, así que la actualización automática en Mac no está preparada.
 
 - **Workflow de macOS compila** (Claude, 14/12/2026): ejecución https://github.com/viDDiv72/Videos-TnextLoom/actions/runs/49264418401 terminada bien (2 min 47 s). Artefacto `TnextLoom-macOS` (546 MB, sin caducar) con DMG y ZIP de arm64 y x64. Antes falló al intentar publicar en GitHub: se añadió `--publish never` (commit `60b4fb9`). **Pendiente:** probar los instaladores en un Mac con `docs/PRUEBAS-MAC.md`. Sin firma: en el Mac, abrir con clic derecho → Abrir.
