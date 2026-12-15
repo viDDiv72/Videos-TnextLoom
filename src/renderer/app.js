@@ -832,10 +832,21 @@ window.tnextloom.onShortcut((action) => {
 });
 
 // ---------- Library ----------
+// Vídeos marcados para unir, en el orden en que se marcaron
+const joinSelection = new Map();
+
+function updateJoinButton() {
+  const btn = $('#btn-join-recordings');
+  btn.disabled = joinSelection.size < 2;
+  btn.textContent = `Unir seleccionados (${joinSelection.size})`;
+}
+
 async function loadLibrary() {
   const recordings = await window.tnextloom.listRecordings();
   const container = $('#recordings-list');
   container.innerHTML = '';
+  joinSelection.clear();
+  updateJoinButton();
 
   if (recordings.length === 0) {
     container.innerHTML = '<p style="color: var(--text-dim)">Todavía no hay grabaciones. ¡Empieza a grabar!</p>';
@@ -888,6 +899,17 @@ async function loadLibrary() {
       }
     };
 
+    const pick = document.createElement('input');
+    pick.type = 'checkbox';
+    pick.title = 'Seleccionar para unir';
+    pick.addEventListener('click', (e) => e.stopPropagation());
+    pick.addEventListener('change', () => {
+      if (pick.checked) joinSelection.set(rec.path, rec);
+      else joinSelection.delete(rec.path);
+      updateJoinButton();
+    });
+
+    actions.appendChild(pick);
     actions.appendChild(btnEdit);
     actions.appendChild(btnFolder);
     actions.appendChild(btnDelete);
@@ -899,6 +921,94 @@ async function loadLibrary() {
   });
 }
 
+// Ventana para ordenar y unir los vídeos marcados
+function openJoinDialog() {
+  const order = [...joinSelection.values()];
+  const overlay = document.createElement('div');
+  overlay.className = 'join-overlay';
+  const box = document.createElement('div');
+  box.className = 'join-box';
+  const title = document.createElement('h3');
+  title.textContent = 'Unir vídeos';
+  const hint = document.createElement('p');
+  hint.className = 'join-hint';
+  hint.textContent = 'Se unirán en este orden, de arriba abajo. Los originales no se modifican.';
+  const list = document.createElement('ol');
+  list.className = 'join-list';
+  const info = document.createElement('p');
+  info.className = 'join-hint';
+  const bar = document.createElement('div');
+  bar.className = 'join-bar';
+  bar.style.display = 'none';
+  const fill = document.createElement('div');
+  fill.className = 'join-fill';
+  bar.appendChild(fill);
+  const actions = document.createElement('div');
+  actions.className = 'join-actions';
+  const btnCancel = document.createElement('button');
+  btnCancel.className = 'btn-secondary';
+  btnCancel.textContent = 'Cancelar';
+  const btnGo = document.createElement('button');
+  btnGo.textContent = 'Unir vídeos';
+
+  const swap = (a, b) => {
+    [order[a], order[b]] = [order[b], order[a]];
+    render();
+  };
+  const render = () => {
+    list.innerHTML = '';
+    order.forEach((rec, i) => {
+      const li = document.createElement('li');
+      const name = document.createElement('span');
+      name.className = 'join-name';
+      name.textContent = rec.name;
+      const up = document.createElement('button');
+      up.textContent = '↑';
+      up.disabled = i === 0;
+      up.onclick = () => swap(i, i - 1);
+      const down = document.createElement('button');
+      down.textContent = '↓';
+      down.disabled = i === order.length - 1;
+      down.onclick = () => swap(i, i + 1);
+      li.append(name, up, down);
+      list.appendChild(li);
+    });
+    const mb = order.reduce((s, r) => s + r.size, 0) / 1024 / 1024;
+    info.textContent = `${order.length} vídeos · ${mb.toFixed(1)} MB en origen`;
+  };
+
+  btnCancel.onclick = () => overlay.remove();
+  btnGo.onclick = async () => {
+    btnGo.disabled = true;
+    btnCancel.disabled = true;
+    bar.style.display = 'block';
+    fill.style.width = '0%';
+    info.textContent = 'Uniendo vídeos… con vídeos largos puede tardar varios minutos.';
+    const unsub = window.tnextloom.onJoinProgress((pct) => { fill.style.width = `${pct}%`; });
+    const r = await window.tnextloom.joinRecordings(order.map(rec => rec.path));
+    unsub();
+    if (r.success) {
+      overlay.remove();
+      joinSelection.clear();
+      alert(`Vídeo creado: ${r.name}`);
+      loadLibrary();
+    } else {
+      alert(`No se pudo unir: ${r.error}`);
+      btnGo.disabled = false;
+      btnCancel.disabled = false;
+      bar.style.display = 'none';
+      info.textContent = '';
+    }
+  };
+
+  actions.append(btnCancel, btnGo);
+  box.append(title, hint, list, info, bar, actions);
+  overlay.appendChild(box);
+  document.body.appendChild(overlay);
+  render();
+}
+
+$('#btn-join-recordings').addEventListener('click', openJoinDialog);
 $('#btn-refresh-library').addEventListener('click', loadLibrary);
 $('#btn-goto-library').addEventListener('click', () => showTab('library'));
 

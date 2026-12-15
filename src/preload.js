@@ -9,6 +9,12 @@ contextBridge.exposeInMainWorld('tnextloom', {
   saveRecording: (data) => ipcRenderer.invoke('save-recording', data),
   fixRecording: (p) => ipcRenderer.invoke('fix-recording', p),
   exportVideo: (data) => ipcRenderer.invoke('export-video', data),
+  joinRecordings: (paths) => ipcRenderer.invoke('join-recordings', paths),
+  onJoinProgress: (cb) => {
+    const listener = (_e, pct) => cb(pct);
+    ipcRenderer.on('join-progress', listener);
+    return () => ipcRenderer.removeListener('join-progress', listener);
+  },
   onExportProgress: (cb) => {
     const listener = (_e, pct) => cb(pct);
     ipcRenderer.on('export-progress', listener);

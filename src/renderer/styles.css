@@ -308,3 +308,15 @@ textarea:focus { border-color: var(--primary); }
 
 .timeline-mark.in-cut { opacity: 0.35; }
 .comment-time.in-cut { color: #f59e0b; }
+
+/* Unir vídeos (biblioteca) */
+.join-overlay { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.6); display: flex; align-items: center; justify-content: center; z-index: 1000; }
+.join-box { background: var(--bg-panel); border: 1px solid var(--border); border-radius: 12px; padding: 20px; width: min(520px, 92vw); color: var(--text); }
+.join-box h3 { margin: 0 0 8px; }
+.join-hint { color: var(--text-dim); font-size: 13px; margin: 6px 0; }
+.join-list { list-style: none; padding: 0; margin: 8px 0; max-height: 320px; overflow-y: auto; }
+.join-list li { display: flex; align-items: center; gap: 6px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.join-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.join-bar { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin: 10px 0; }
+.join-fill { height: 100%; width: 0%; background: var(--primary); transition: width 0.3s; }
+.join-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }

@@ -864,6 +864,70 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
   }
 });
 
+// Unir varios vídeos de la biblioteca en uno nuevo (los originales no se tocan).
+// Todos se llevan al tamaño del primero, a 30 fps y audio a 48 kHz estéreo;
+// si un vídeo no tiene audio, se rellena con silencio.
+function parseDurationSec(info) {
+  const m = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(info);
+  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
+}
+
+ipcMain.handle('join-recordings', async (e, paths) => {
+  try {
+    if (!Array.isArray(paths) || paths.length < 2) throw new Error('Selecciona al menos dos vídeos');
+    const dir = path.resolve(recordingsDir);
+    const files = paths.map(p => path.resolve(p));
+    for (const f of files) {
+      if (path.dirname(f) !== dir || !fs.existsSync(f)) throw new Error(`Vídeo no válido: ${path.basename(f)}`);
+    }
+
+    const infos = [];
+    for (const f of files) infos.push(await probeInfo(f));
+    const durations = infos.map(parseDurationSec);
+    if (durations.some(d => !(d > 0))) {
+      const bad = files.find((f, i) => !(durations[i] > 0));
+      throw new Error(`No se puede leer la duración de ${path.basename(bad)}. Ábrelo en el editor y vuelve a intentarlo.`);
+    }
+    const total = durations.reduce((a, b) => a + b, 0);
+
+    const size = /Video:[^\n]*?(\d{3,5})x(\d{3,5})/.exec(infos[0]);
+    const W = size ? Math.round(Number(size[1]) / 2) * 2 : 1280;
+    const H = size ? Math.round(Number(size[2]) / 2) * 2 : 720;
+
+    const args = [];
+    files.forEach(f => args.push('-i', f));
+    const chains = [];
+    const pieces = [];
+    infos.forEach((info, i) => {
+      chains.push(`[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
+      if (/Audio:/.test(info)) {
+        chains.push(`[${i}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`);
+      } else {
+        chains.push(`aevalsrc=0:d=${durations[i].toFixed(3)}:s=48000:c=stereo[a${i}]`);
+      }
+      pieces.push(`[v${i}][a${i}]`);
+    });
+    chains.push(`${pieces.join('')}concat=n=${files.length}:v=1:a=1[vout][aout]`);
+    args.push('-filter_complex', chains.join(';'), '-map', '[vout]', '-map', '[aout]',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart');
+
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    const outPath = uniquePath(dir, `Unido-${stamp}`, '.mp4');
+    args.push(outPath);
+
+    await runFfmpeg(args, {
+      onTime: (sec) => {
+        e.sender.send('join-progress', Math.min(99, Math.round((sec / total) * 100)));
+      }
+    });
+    e.sender.send('join-progress', 100);
+    return { success: true, path: outPath, name: path.basename(outPath) };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 ipcMain.handle('get-teleprompter-script', () => teleprompterScript);
 
 ipcMain.handle('show-in-folder', (e, filePath) => {

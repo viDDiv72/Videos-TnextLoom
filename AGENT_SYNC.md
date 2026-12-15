@@ -145,6 +145,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Unir vídeos de la biblioteca** (Claude, 15/12/2026, pedido por el usuario). Casilla en cada tarjeta, botón «Unir seleccionados (n)» (mínimo 2) y ventana para ordenar con ↑ ↓. `join-recordings` en `main.js` usa FFmpeg: normaliza al tamaño del primero, 30 fps, audio 48 kHz (silencio si falta), y guarda `Unido-<fecha>.mp4` en la carpeta de grabaciones. Los originales no se tocan. No se llevan los comentarios, efectos ni recortes del editor. Probado con dos clips de prueba (uno con audio, otro sin audio). Sin probar en Windows con vídeos de 20 minutos.
+
 - **Icono nuevo y versión 1.4.3** (Claude, 14/12/2026, pedido por el usuario). Icono brillante en `assets/` (`icon.ico`, `icon.icns`, PNG) y en el logo de la barra (`src/renderer/logo.png`). Release `v1.4.3` con instalador de Windows y DMG/ZIP de Mac. El icono se ve bien en Windows tras refrescar la caché de iconos (`ie4uinit.exe -ClearIconCache`).
 - **Aviso de versión nueva en Mac** (Claude, 14/12/2026, pedido por el usuario). En Mac sin firmar no hay actualización automática. La app consulta la última release pública de GitHub al arrancar y cada 6 horas, y muestra un aviso si hay una versión más nueva (no abre ninguna página). En Ajustes, «Buscar actualizaciones» hace lo mismo. Windows no cambia. Commit `2daabc3`.
 - **Versión 1.4.2 publicada** (Claude, 14/12/2026, pedido por el usuario): Windows y Mac (arm64) en la release `v1.4.2`, que pasa a ser la última. El build de Mac sale del workflow con la etiqueta `v1.4.2`.
