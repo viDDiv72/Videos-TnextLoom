@@ -655,7 +655,7 @@ ipcMain.handle('get-recordings-dir', () => recordingsDir);
 ipcMain.handle('list-recordings', () => {
   if (!fs.existsSync(recordingsDir)) return [];
   const files = fs.readdirSync(recordingsDir)
-    .filter(f => f.endsWith('.mp4') || f.endsWith('.webm'))
+    .filter(f => !f.startsWith('.') && (f.endsWith('.mp4') || f.endsWith('.webm')))
     .map(f => {
       const fullPath = path.join(recordingsDir, f);
       const stat = fs.statSync(fullPath);
@@ -677,7 +677,7 @@ ipcMain.handle('delete-recording', async (e, filePath) => {
     const dir = path.dirname(filePath);
     const base = path.basename(filePath);
     const root = base.replace(/-editado( \(\d+\))?\.mp4$/, '').replace(/\.(webm|mp4)$/, '');
-    const related = new RegExp('^' + root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.(webm|mp4)(\\.raw)?|-editado( \\(\\d+\\))?\\.mp4)$');
+    const related = new RegExp('^' + root.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\.(webm|mp4)(\\.raw)?|-editado( \\(\\d+\\))?\\.mp4|\\.(comments|edit)\\.json)$');
     const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => related.test(f)) : [];
     if (!names.includes(base)) names.push(base);
     for (const name of names) {
@@ -758,7 +758,7 @@ ipcMain.handle('detect-silences', async (e, { filePath, noiseDb = -35, minSec = 
   }
 });
 
-ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, zooms, cuts }) => {
+ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, zooms, cuts, tempOutput }) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tnextloom-'));
   try {
     const start = Math.max(0, trimStart ?? 0);
@@ -837,7 +837,10 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
     // Calidad de exportación: como máximo 1080p (se mantiene la proporción)
     chains.push(`${last}scale=-2:'min(ih\\,1080)'[vout]`);
 
-    const outPath = uniquePath(recordingsDir, path.basename(sourcePath, path.extname(sourcePath)) + '-editado', '.mp4');
+    // Para unir: archivo temporal oculto (no aparece en la biblioteca y se borra al terminar la unión)
+    const outPath = tempOutput
+      ? path.join(recordingsDir, `.join-tmp-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.mp4`)
+      : uniquePath(recordingsDir, path.basename(sourcePath, path.extname(sourcePath)) + '-editado', '.mp4');
 
     args.push(
       '-filter_complex', chains.join(';'),
@@ -925,6 +928,30 @@ ipcMain.handle('join-recordings', async (e, paths) => {
     return { success: true, path: outPath, name: path.basename(outPath) };
   } catch (err) {
     return { success: false, error: err.message };
+  }
+});
+
+// Duración y tamaño de un vídeo (para unir vídeos con ediciones)
+ipcMain.handle('media-info', async (e, filePath) => {
+  try {
+    const info = await probeInfo(filePath);
+    const size = /Video:[^\n]*?(\d{3,5})x(\d{3,5})/.exec(info);
+    return {
+      success: true,
+      duration: parseDurationSec(info),
+      width: size ? Number(size[1]) : 0,
+      height: size ? Number(size[2]) : 0
+    };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
+// Borra los temporales de la unión que hayan quedado
+ipcMain.handle('clean-join-temp', () => {
+  if (!fs.existsSync(recordingsDir)) return;
+  for (const f of fs.readdirSync(recordingsDir)) {
+    if (f.startsWith('.join-tmp-')) fs.rmSync(path.join(recordingsDir, f), { force: true });
   }
 });
 

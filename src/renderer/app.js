@@ -981,12 +981,23 @@ function openJoinDialog() {
   btnGo.onclick = async () => {
     btnGo.disabled = true;
     btnCancel.disabled = true;
-    bar.style.display = 'block';
-    fill.style.width = '0%';
-    info.textContent = 'Uniendo vídeos… con vídeos largos puede tardar varios minutos.';
-    const unsub = window.tnextloom.onJoinProgress((pct) => { fill.style.width = `${pct}%`; });
-    const r = await window.tnextloom.joinRecordings(order.map(rec => rec.path));
-    unsub();
+    let r;
+    try {
+      const paths = [];
+      for (let i = 0; i < order.length; i++) {
+        paths.push(await prepareClipForJoin(order[i], i, order.length, (text) => { info.textContent = text; }));
+      }
+      bar.style.display = 'block';
+      fill.style.width = '0%';
+      info.textContent = 'Uniendo vídeos… con vídeos largos puede tardar varios minutos.';
+      const unsub = window.tnextloom.onJoinProgress((pct) => { fill.style.width = `${pct}%`; });
+      r = await window.tnextloom.joinRecordings(paths);
+      unsub();
+    } catch (err) {
+      r = { success: false, error: err.message };
+    } finally {
+      await window.tnextloom.cleanJoinTemp();
+    }
     if (r.success) {
       overlay.remove();
       joinSelection.clear();
@@ -1014,6 +1025,8 @@ $('#btn-goto-library').addEventListener('click', () => showTab('library'));
 
 // ---------- Editor: carga ----------
 function openEditor(recording) {
+  flushEdit(); // guarda la edición del vídeo anterior antes de cambiar de vídeo
+  editSession = null;
   state.currentVideoFile = recording;
   state.effects = [];
   history.stack = [];
@@ -1038,6 +1051,7 @@ function openEditor(recording) {
 
   setupEditorOnce();
   renderEffects();
+  loadEdit(recording);
   renderTimeline();
   loadComments(recording.path);
 }
@@ -1893,10 +1907,33 @@ async function exportVideo() {
   btn.disabled = true;
   showStatus('Preparando textos y efectos…', 0);
 
-  // Lupas: el vídeo ampliado se hace en la exportación; su marco es un recuadro normal
+  const data = buildExportData(rec.path, currentEdit(), dur, vw, vh);
+
+  const unsubscribe = window.tnextloom.onExportProgress((pct) => {
+    showStatus(`Exportando… ${pct}%`, pct);
+  });
+
+  try {
+    showStatus('Exportando… 0%', 0);
+    const res = await window.tnextloom.exportVideo(data);
+    if (res.success) {
+      showStatus('Listo: ' + res.path.split(/[\\/]/).pop(), 100);
+      loadLibrary();
+    } else {
+      hideStatus();
+      alert('No se pudo exportar el vídeo:\n' + res.error);
+    }
+  } finally {
+    unsubscribe();
+    btn.disabled = false;
+  }
+}
+
+// Datos para exportar (o unir) un vídeo con su edición: recortes, cortes, textos, dibujos y lupas
+function buildExportData(recPath, edit, dur, vw, vh) {
   const overlays = [];
   const zooms = [];
-  state.effects.forEach(fx => {
+  (edit.effects || []).forEach(fx => {
     if (fx.tool === 'zoom') {
       const g = zoomGeometry(fx, vw, vh);
       zooms.push({ start: fx.start, end: fx.end, crop: g.crop, panel: g.panel });
@@ -1913,33 +1950,82 @@ async function exportVideo() {
       overlays.push({ start: fx.start, end: fx.end, dataUrl: renderEffectPng(fx, vw, vh) });
     }
   });
+  return {
+    sourcePath: recPath,
+    duration: dur,
+    trimStart: edit.trimStart ?? 0,
+    trimEnd: edit.trimEnd ?? dur,
+    overlays,
+    zooms,
+    cuts: (edit.cuts || []).map(c => ({ start: c.start, end: c.end }))
+  };
+}
 
-  const unsubscribe = window.tnextloom.onExportProgress((pct) => {
-    showStatus(`Exportando… ${pct}%`, pct);
-  });
+// ---------- Ediciones guardadas: <nombre>.edit.json junto al vídeo ----------
+// editSession: vídeo cuya edición está cargada y el último estado guardado.
+// Solo se guarda si coincide con el vídeo abierto, para no pisar otra edición.
+let editSession = null;
 
-  try {
-    showStatus('Exportando… 0%', 0);
-    const res = await window.tnextloom.exportVideo({
-      sourcePath: rec.path,
-      duration: dur,
-      trimStart: start,
-      trimEnd: end,
-      overlays,
-      zooms,
-      cuts: state.cuts.map(c => ({ start: c.start, end: c.end }))
-    });
-    if (res.success) {
-      showStatus('Listo: ' + res.path.split(/[\\/]/).pop(), 100);
-      loadLibrary();
-    } else {
-      hideStatus();
-      alert('No se pudo exportar el vídeo:\n' + res.error);
-    }
-  } finally {
-    unsubscribe();
-    btn.disabled = false;
+function editFilePath(recPath) {
+  return recPath.replace(/\.(webm|mp4)$/, '.edit.json');
+}
+
+function currentEdit() {
+  return {
+    version: 1,
+    trimStart: state.trimStart,
+    trimEnd: state.trimEnd,
+    cuts: state.cuts,
+    effects: state.effects
+  };
+}
+
+function hasEdit(edit) {
+  return !!edit && (edit.trimStart != null || edit.trimEnd != null
+    || (edit.cuts || []).length > 0 || (edit.effects || []).length > 0);
+}
+
+function flushEdit() {
+  if (!editSession || !state.currentVideoFile || state.currentVideoFile.path !== editSession.path) return;
+  const edit = currentEdit();
+  const snap = JSON.stringify(edit);
+  if (snap === editSession.snap) return;
+  editSession.snap = snap;
+  window.tnextloom.writeFileJson(editFilePath(editSession.path), edit);
+}
+
+async function loadEdit(rec) {
+  const saved = await window.tnextloom.readFileJson(editFilePath(rec.path));
+  if (!state.currentVideoFile || state.currentVideoFile.path !== rec.path) return;
+  if (saved) {
+    state.effects = saved.effects || [];
+    state.trimStart = saved.trimStart ?? null;
+    state.trimEnd = saved.trimEnd ?? null;
+    state.cuts = saved.cuts || [];
+    renderCuts();
+    renderEffects();
+    renderTimeline();
+    updateTrimInfo();
   }
+  editSession = { path: rec.path, snap: JSON.stringify(currentEdit()) };
+}
+
+setInterval(flushEdit, 2000);
+window.addEventListener('beforeunload', flushEdit);
+
+// Vídeo listo para unir: si tiene ediciones, se exporta con ellas a un temporal
+async function prepareClipForJoin(rec, index, total, onStep) {
+  const edit = await window.tnextloom.readFileJson(editFilePath(rec.path));
+  if (!hasEdit(edit)) return rec.path;
+  onStep(`Aplicando ediciones ${index + 1} de ${total}: ${rec.name}`);
+  if (rec.name.endsWith('.webm')) await window.tnextloom.fixRecording(rec.path);
+  const info = await window.tnextloom.mediaInfo(rec.path);
+  if (!info.success || !(info.duration > 0)) throw new Error(`No se pudo leer ${rec.name}`);
+  const data = buildExportData(rec.path, edit, info.duration, info.width, info.height);
+  data.tempOutput = true;
+  const res = await window.tnextloom.exportVideo(data);
+  if (!res.success) throw new Error(`Al aplicar las ediciones de ${rec.name}: ${res.error}`);
+  return res.path;
 }
 
 $('#btn-export').addEventListener('click', exportVideo);
