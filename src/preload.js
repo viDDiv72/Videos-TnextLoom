@@ -12,6 +12,7 @@ contextBridge.exposeInMainWorld('tnextloom', {
   joinRecordings: (paths) => ipcRenderer.invoke('join-recordings', paths),
   mediaInfo: (p) => ipcRenderer.invoke('media-info', p),
   cleanJoinTemp: () => ipcRenderer.invoke('clean-join-temp'),
+  importRecordings: () => ipcRenderer.invoke('import-recordings'),
   onJoinProgress: (cb) => {
     const listener = (_e, pct) => cb(pct);
     ipcRenderer.on('join-progress', listener);

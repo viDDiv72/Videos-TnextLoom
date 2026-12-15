@@ -1020,6 +1020,27 @@ function openJoinDialog() {
 }
 
 $('#btn-join-recordings').addEventListener('click', openJoinDialog);
+
+// Importa vídeos de otras apps: se copian a la biblioteca y luego se editan igual
+async function importVideos() {
+  showStatus('Importando vídeos… si hace falta convertirlos, puede tardar.');
+  let res;
+  try {
+    res = await window.tnextloom.importRecordings();
+  } finally {
+    hideStatus();
+  }
+  if (!res.success) {
+    alert('No se pudo importar: ' + res.error);
+    return;
+  }
+  if (res.canceled) return;
+  if (res.errors.length) {
+    alert('Algunos vídeos no se pudieron importar:\n' + res.errors.join('\n'));
+  }
+  loadLibrary();
+}
+$('#btn-import-recording').addEventListener('click', importVideos);
 $('#btn-refresh-library').addEventListener('click', loadLibrary);
 $('#btn-goto-library').addEventListener('click', () => showTab('library'));
 

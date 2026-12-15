@@ -947,6 +947,82 @@ ipcMain.handle('media-info', async (e, filePath) => {
   }
 });
 
+// Importar vídeos hechos con otras apps. Se copian a la carpeta de grabaciones
+// para que el editor, la unión y los comentarios funcionen igual.
+// Solo se recodifica si el códec no lo puede reproducir la app.
+const IMPORT_VIDEO_OK = { mp4: /^h264$/, webm: /^(vp8|vp9|av1)$/ };
+const IMPORT_AUDIO_OK = { mp4: /^(aac|mp3|opus)$/, webm: /^(opus|vorbis)$/ };
+
+function codecOf(info, kind) {
+  const m = new RegExp(`${kind}: (\\w+)`).exec(info);
+  return m ? m[1].toLowerCase() : null;
+}
+
+ipcMain.handle('import-recordings', async (e) => {
+  try {
+    const win = BrowserWindow.getFocusedWindow();
+    const res = await dialog.showOpenDialog(win, {
+      title: 'Importar vídeos',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Vídeos', extensions: ['mp4', 'webm', 'mov', 'mkv', 'avi'] }]
+    });
+    if (res.canceled) return { success: true, canceled: true, imported: [], errors: [] };
+
+    fs.mkdirSync(recordingsDir, { recursive: true });
+    const imported = [];
+    const errors = [];
+    for (const src of res.filePaths) {
+      const name = path.basename(src);
+      const ext = path.extname(src).slice(1).toLowerCase();
+      const base = path.basename(src, path.extname(src)).replace(/[<>:"/\\|?*]/g, '_');
+      const tmp = path.join(recordingsDir, `.import-tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`);
+      try {
+        const info = await probeInfo(src);
+        const vcodec = codecOf(info, 'Video');
+        if (!vcodec) throw new Error('no contiene vídeo');
+
+        // Se comprueba contra las reglas de mp4 o webm según el destino
+        const target = ext === 'webm' ? 'webm' : 'mp4';
+        const acodec = codecOf(info, 'Audio');
+        // El píxel debe ser yuv420p: un H.264 4:4:4 no se reproduce en el navegador
+        const yuv420 = /Video: [^\n]*?yuvj?420p/.test(info);
+        const compatible = IMPORT_VIDEO_OK[target].test(vcodec) && yuv420 &&
+          (!acodec || IMPORT_AUDIO_OK[target].test(acodec));
+
+        if (compatible && target === 'webm') {
+          const dest = uniquePath(recordingsDir, base, '.webm');
+          await fs.promises.copyFile(src, dest);
+          imported.push(path.basename(dest));
+        } else if (compatible) {
+          // Ya es reproducible: solo se cambia el contenedor, sin recodificar
+          const dest = uniquePath(recordingsDir, base, '.mp4');
+          if (ext === 'mp4') {
+            await fs.promises.copyFile(src, dest);
+          } else {
+            await runFfmpeg(['-i', src, '-map', '0:v:0', '-map', '0:a?', '-c', 'copy', '-movflags', '+faststart', tmp]);
+            fs.renameSync(tmp, dest);
+          }
+          imported.push(path.basename(dest));
+        } else {
+          // Códec no reproducible en la app: se recodifica a mp4 H.264 + AAC
+          const dest = uniquePath(recordingsDir, base, '.mp4');
+          await runFfmpeg(['-i', src, '-map', '0:v:0', '-map', '0:a?',
+            '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-pix_fmt', 'yuv420p',
+            '-c:a', 'aac', '-b:a', '160k', '-movflags', '+faststart', tmp]);
+          fs.renameSync(tmp, dest);
+          imported.push(path.basename(dest));
+        }
+      } catch (err) {
+        if (fs.existsSync(tmp)) fs.unlinkSync(tmp);
+        errors.push(`${name}: ${err.message.split('\n')[0]}`);
+      }
+    }
+    return { success: true, canceled: false, imported, errors };
+  } catch (err) {
+    return { success: false, error: err.message };
+  }
+});
+
 // Borra los temporales de la unión que hayan quedado
 ipcMain.handle('clean-join-temp', () => {
   if (!fs.existsSync(recordingsDir)) return;
