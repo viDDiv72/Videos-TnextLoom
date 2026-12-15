@@ -256,6 +256,14 @@
       <section id="tab-settings" class="tab-panel">
         <h2>Ajustes</h2>
         <div class="settings-group">
+          <label for="tp-position">Posición del teleprompter</label>
+          <select id="tp-position">
+            <option value="bottom">Abajo</option>
+            <option value="top">Arriba</option>
+          </select>
+          <p style="font-size:13px;color:var(--text-dim)">Se aplica al empezar la grabación. La franja que se recorta del vídeo y la burbuja se ajustan a la posición elegida.</p>
+        </div>
+        <div class="settings-group">
           <label>Carpeta de grabaciones</label>
           <div class="path-row">
             <input type="text" id="settings-folder" readonly>

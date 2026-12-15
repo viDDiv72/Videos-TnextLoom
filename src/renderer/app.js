@@ -1,6 +1,7 @@
 // TnextLoom - Aplicación de grabación, edición y colaboración
 
 const TP_KEY = 'tnl-teleprompter-text';
+const TP_POS_KEY = 'tnl-tp-position';
 // Altura de la franja del teleprompter en píxeles lógicos. Debe ser igual que en main.js
 const TELEPROMPTER_STRIP_DIP = 220;
 
@@ -419,6 +420,13 @@ const tpInput = $('#teleprompter-text');
 tpInput.value = localStorage.getItem(TP_KEY) || '';
 tpInput.addEventListener('input', () => localStorage.setItem(TP_KEY, tpInput.value));
 
+// Posición del teleprompter (arriba o abajo), se guarda entre sesiones
+function getTpPosition() {
+  return localStorage.getItem(TP_POS_KEY) === 'top' ? 'top' : 'bottom';
+}
+$('#tp-position').value = getTpPosition();
+$('#tp-position').addEventListener('change', (e) => localStorage.setItem(TP_POS_KEY, e.target.value));
+
 // ---------- Prueba de burbuja ----------
 let bubbleTestOn = false;
 
@@ -496,7 +504,8 @@ async function startRecording() {
       displayId: state.sourceDisplayId,
       cameraId: $('#camera-select').value,
       teleprompter: useTeleprompter,
-      teleprompterText: tpInput.value
+      teleprompterText: tpInput.value,
+      teleprompterPosition: getTpPosition()
     });
 
     if ($('#countdown-enable').checked) {
@@ -526,7 +535,7 @@ async function startRecording() {
       state.compositor.stream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
     } else if (state.screenStream && useTeleprompter) {
       // Se quita la franja del teleprompter de la grabación
-      state.compositor = await startCompositor(state.screenStream, state.sourceDisplayId, TELEPROMPTER_STRIP_DIP);
+      state.compositor = await startCompositor(state.screenStream, state.sourceDisplayId, TELEPROMPTER_STRIP_DIP, getTpPosition());
       state.compositor.stream.getVideoTracks().forEach(t => state.combinedStream.addTrack(t));
     } else {
       const videoSource = state.screenStream || state.cameraStream;
@@ -565,8 +574,8 @@ async function startRecording() {
   }
 }
 
-// Copia la pantalla en un lienzo y deja fuera la franja de abajo, donde está el teleprompter
-async function startCompositor(screenStream, displayId, stripDip) {
+// Copia la pantalla en un lienzo y deja fuera la franja de arriba o abajo, donde está el teleprompter
+async function startCompositor(screenStream, displayId, stripDip, position = 'bottom') {
   const video = document.createElement('video');
   video.muted = true;
   video.playsInline = true;
@@ -589,7 +598,9 @@ async function startCompositor(screenStream, displayId, stripDip) {
   canvas.width = vw;
   canvas.height = outH;
   const ctx = canvas.getContext('2d');
-  const draw = () => ctx.drawImage(video, 0, 0, vw, outH, 0, 0, vw, outH);
+  // Si la franja está arriba, se empieza a copiar justo debajo de ella
+  const sy = position === 'top' ? crop : 0;
+  const draw = () => ctx.drawImage(video, 0, sy, vw, outH, 0, 0, vw, outH);
   draw();
   const timer = setInterval(draw, 1000 / 30);
 

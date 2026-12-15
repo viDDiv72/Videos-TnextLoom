@@ -145,6 +145,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Teleprompter arriba o abajo** (Claude, 15/12/2026, pedido por el usuario). Selector «Posición del teleprompter» en Ajustes (`#tp-position`, guardado en `localStorage` como `tnl-tp-position`). Se pasa a `recording-started` como `teleprompterPosition`. `main.js` usa `teleprompterReserve()` para la ventana, la burbuja y su arrastre; `startCompositor` en `app.js` recorta la misma franja (arriba o abajo). No es libre: mover la ventana con el ratón haría que saliera en el vídeo. Sin probar en la app.
+
 - **Importar vídeos de otras apps** (Claude, 15/12/2026, pedido por el usuario). Botón «Importar vídeo» en la biblioteca (`import-recordings` en `main.js`). Los archivos se copian a la carpeta de grabaciones y pasan a ser grabaciones normales (editor, unión, comentarios). Solo se recodifica si el códec o el píxel (yuv420p) no los reproduce la app; si solo cambia el contenedor, se remuxan sin recodificar. Probado con FFmpeg en clips de prueba (mkv H.264, mp4 MPEG-4); sin probar en la interfaz de la app.
 - **Ediciones en la unión** (Claude, 15/12/2026, pedido por el usuario). Cada vídeo guarda su edición en `<nombre>.edit.json` (recortes, cortes, textos, dibujos y lupas) al cambiar algo en el editor, cada 2 s y al cambiar de vídeo. Al unir, los vídeos con edición se exportan con el mismo motor del editor (`buildExportData`) a temporales `.join-tmp-*.mp4` ocultos, y luego se unen. Los comentarios no pasan al vídeo unido (decisión del usuario). Al borrar un vídeo también se borran sus `.comments.json` y `.edit.json`. Sin probar en la app con interfaz; solo comprobada la parte de FFmpeg.
 

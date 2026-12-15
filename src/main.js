@@ -35,6 +35,8 @@ let dragTimer = null;
 
 // Si el teleprompter está activo, la burbuja no puede bajar a su franja
 let teleprompterOn = false;
+// Dónde va la franja del teleprompter: 'bottom' (abajo) o 'top' (arriba)
+let teleprompterPosition = 'bottom';
 
 // Texto del teleprompter para la ventana que lo pide
 let teleprompterScript = '';
@@ -148,11 +150,11 @@ function createBubbleWindow({ displayId, cameraId, idle = false }) {
   const display = findDisplay(displayId);
   bubbleDisplayId = String(display.id);
 
-  const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
+  const reserve = teleprompterReserve();
   const minX = display.bounds.x;
   const maxX = display.bounds.x + display.bounds.width - bubbleSize;
-  const minY = display.bounds.y;
-  const maxY = display.bounds.y + display.bounds.height - reserve - bubbleSize;
+  const minY = display.bounds.y + reserve.top;
+  const maxY = display.bounds.y + display.bounds.height - reserve.bottom - bubbleSize;
 
   let x, y;
   if (bubbleOffset) {
@@ -221,9 +223,9 @@ function startBubbleDrag() {
     }
     const c = screen.getCursorScreenPoint();
     const d = findDisplay(bubbleDisplayId);
-    const reserve = teleprompterOn ? TELEPROMPTER_STRIP_DIP : 0;
+    const reserve = teleprompterReserve();
     const x = clamp(c.x - offX, d.bounds.x, d.bounds.x + d.bounds.width - bubbleSize);
-    const y = clamp(c.y - offY, d.bounds.y, d.bounds.y + d.bounds.height - reserve - bubbleSize);
+    const y = clamp(c.y - offY, d.bounds.y + reserve.top, d.bounds.y + d.bounds.height - reserve.bottom - bubbleSize);
     bubbleWindow.setBounds({ x: Math.round(x), y: Math.round(y), width: bubbleSize, height: bubbleSize });
   }, 16);
 }
@@ -269,6 +271,14 @@ function stopBubbleResize() {
 // Franja fija en la parte de abajo de la pantalla que se graba. La grabación
 // recorta esa franja, así que el teleprompter se ve pero no sale en el vídeo.
 
+// Franja que ocupa el teleprompter arriba o abajo (0 si no está activo)
+function teleprompterReserve() {
+  if (!teleprompterOn) return { top: 0, bottom: 0 };
+  return teleprompterPosition === 'top'
+    ? { top: TELEPROMPTER_STRIP_DIP, bottom: 0 }
+    : { top: 0, bottom: TELEPROMPTER_STRIP_DIP };
+}
+
 function closeTeleprompter() {
   if (teleprompterWindow && !teleprompterWindow.isDestroyed()) teleprompterWindow.close();
   teleprompterWindow = null;
@@ -282,7 +292,7 @@ function createTeleprompterWindow(displayId) {
 
   teleprompterWindow = new BrowserWindow({
     x: display.bounds.x,
-    y: display.bounds.y + display.bounds.height - height,
+    y: teleprompterPosition === 'top' ? display.bounds.y : display.bounds.y + display.bounds.height - height,
     width: display.bounds.width,
     height,
     frame: false,
@@ -1078,6 +1088,7 @@ ipcMain.handle('open-external', (e, url) => {
 ipcMain.on('recording-started', (e, opts = {}) => {
   recordingActive = true;
   teleprompterOn = !!opts.teleprompter;
+  teleprompterPosition = opts.teleprompterPosition === 'top' ? 'top' : 'bottom';
   closeBubble(); // cierra la prueba de burbuja si estaba abierta
 
   if (teleprompterOn) {
