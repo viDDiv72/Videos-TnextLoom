@@ -145,6 +145,8 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Release 1.4.7: firma ad-hoc en macOS** (Claude, 16/12/2026). Un usuario con M4 vio «TnextLoom está dañado y no se puede abrir» con 1.4.5. Causa probable: la app no tenía firma válida tras el empaquetado. Se añade `build/adhoc-sign.js` como `afterPack` en `package.json`: firma con `codesign --sign -` y verifica con `--verify --strict`. No es firma de Apple Developer: no hay notarización ni actualización automática en Mac. Publicada con Windows y Mac. Pendiente: confirmar en el M4 que abre con clic derecho → Abrir. Si sigue el aviso de «dañado», quitar la marca de descarga: `xattr -cr /Applications/TnextLoom.app`.
+
 - **Unir: posición editable y «Seleccionar todos»** (Claude, 16/12/2026, pedido por el usuario). En la ventana de unión cada vídeo tiene un número de posición editable (`pos` en `openJoinDialog`, `moveTo` recoloca los demás); se mantienen ↑ ↓. La lista tiene scroll (`.join-list`). En la biblioteca, botón «Seleccionar todos» (alterna con «Quitar selección») que marca las casillas de las tarjetas. Sin probar en la app.
 
 - **Teleprompter arriba o abajo** (Claude, 15/12/2026, pedido por el usuario). Selector «Posición del teleprompter» en Ajustes (`#tp-position`, guardado en `localStorage` como `tnl-tp-position`). Se pasa a `recording-started` como `teleprompterPosition`. `main.js` usa `teleprompterReserve()` para la ventana, la burbuja y su arrastre; `startCompositor` en `app.js` recorta la misma franja (arriba o abajo). No es libre: mover la ventana con el ratón haría que saliera en el vídeo. Sin probar en la app.
