@@ -1,6 +1,6 @@
 {
   "name": "tnextloom",
-  "version": "1.4.6",
+  "version": "1.4.7",
   "description": "TnextLoom - Grabación de pantalla, cámara y audio con edición, transcripción y comentarios",
   "main": "src/main.js",
   "scripts": {
@@ -61,7 +61,8 @@
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "artifactName": "TnextLoom-Setup-${version}.${ext}"
-    }
+    },
+    "afterPack": "build/adhoc-sign.js"
   },
   "allowScripts": {
     "electron@34.5.8": true
