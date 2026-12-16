@@ -320,3 +320,7 @@ textarea:focus { border-color: var(--primary); }
 .join-bar { height: 8px; background: var(--border); border-radius: 4px; overflow: hidden; margin: 10px 0; }
 .join-fill { height: 100%; width: 0%; background: var(--primary); transition: width 0.3s; }
 .join-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* Unir vídeos: lista con scroll y posición editable */
+.join-list { max-height: 50vh; overflow-y: auto; }
+.join-pos { width: 56px; margin-right: 8px; }

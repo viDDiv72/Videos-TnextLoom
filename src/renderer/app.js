@@ -858,6 +858,7 @@ async function loadLibrary() {
   container.innerHTML = '';
   joinSelection.clear();
   updateJoinButton();
+  $('#btn-select-all-recordings').textContent = 'Seleccionar todos';
 
   if (recordings.length === 0) {
     container.innerHTML = '<p style="color: var(--text-dim)">Todavía no hay grabaciones. ¡Empieza a grabar!</p>';
@@ -966,6 +967,12 @@ function openJoinDialog() {
     [order[a], order[b]] = [order[b], order[a]];
     render();
   };
+  // Mueve un vídeo a otra posición; los demás se recolocan solos
+  const moveTo = (from, to) => {
+    const [rec] = order.splice(from, 1);
+    order.splice(to, 0, rec);
+    render();
+  };
   const render = () => {
     list.innerHTML = '';
     order.forEach((rec, i) => {
@@ -981,7 +988,20 @@ function openJoinDialog() {
       down.textContent = '↓';
       down.disabled = i === order.length - 1;
       down.onclick = () => swap(i, i + 1);
-      li.append(name, up, down);
+      // Posición editable: escribe el número de orden y el vídeo se coloca ahí
+      const pos = document.createElement('input');
+      pos.type = 'number';
+      pos.min = '1';
+      pos.max = String(order.length);
+      pos.value = String(i + 1);
+      pos.className = 'join-pos';
+      pos.title = 'Posición en la unión';
+      pos.onchange = () => {
+        const n = Math.min(order.length, Math.max(1, Math.round(Number(pos.value)) || i + 1));
+        if (n - 1 !== i) moveTo(i, n - 1);
+        else pos.value = String(i + 1);
+      };
+      li.append(pos, name, up, down);
       list.appendChild(li);
     });
     const mb = order.reduce((s, r) => s + r.size, 0) / 1024 / 1024;
@@ -1031,6 +1051,20 @@ function openJoinDialog() {
 }
 
 $('#btn-join-recordings').addEventListener('click', openJoinDialog);
+
+// Marca o desmarca todos los vídeos de la biblioteca de una vez
+$('#btn-select-all-recordings').addEventListener('click', () => {
+  const boxes = [...document.querySelectorAll('#recordings-list .recording-card input[type="checkbox"]')];
+  if (boxes.length === 0) return;
+  const allOn = boxes.every(b => b.checked);
+  boxes.forEach(b => {
+    if (b.checked === allOn) {
+      b.checked = !allOn;
+      b.dispatchEvent(new Event('change'));
+    }
+  });
+  $('#btn-select-all-recordings').textContent = allOn ? 'Seleccionar todos' : 'Quitar selección';
+});
 
 // Importa vídeos de otras apps: se copian a la biblioteca y luego se editan igual
 async function importVideos() {
