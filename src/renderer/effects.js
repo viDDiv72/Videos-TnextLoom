@@ -34,9 +34,68 @@ function loadFxImage(id, src) {
   if (fxImages[id]) return Promise.resolve();
   return new Promise((resolve) => {
     const img = new Image();
-    img.onload = () => { fxImages[id] = { src, img }; resolve(); };
+    img.onload = async () => {
+      const gif = src.startsWith('data:image/gif') ? await decodeGif(src).catch(() => null) : null;
+      fxImages[id] = { src, img, gif };
+      resolve();
+    };
     img.onerror = () => resolve();
     img.src = src;
+  });
+}
+
+// Fotogramas de un GIF y el momento en que acaba cada uno, en segundos.
+// Devuelve null si no está animado: entonces se trata como una imagen normal.
+const GIF_MAX_MEMORY = 256 * 1024 * 1024;
+async function decodeGif(src) {
+  const data = await (await fetch(src)).arrayBuffer();
+  const decoder = new ImageDecoder({ data, type: 'image/gif' });
+  const frames = [];
+  const ends = [];
+  let total = 0;
+  try {
+    await decoder.tracks.ready;
+    await decoder.completed;
+    const count = decoder.tracks.selectedTrack.frameCount;
+    if (count < 2) return null;
+    for (let i = 0; i < count; i++) {
+      const { image } = await decoder.decode({ frameIndex: i });
+      const w = image.displayWidth;
+      const h = image.displayHeight;
+      // Los GIF largos se reducen en la vista previa para no llenar la memoria
+      const k = Math.min(1, Math.sqrt(GIF_MAX_MEMORY / (w * h * 4 * count)));
+      total += (image.duration || 100000) / 1e6;
+      frames.push(await createImageBitmap(image, {
+        resizeWidth: Math.max(1, Math.round(w * k)),
+        resizeHeight: Math.max(1, Math.round(h * k))
+      }));
+      ends.push(total);
+      image.close();
+    }
+    return { frames, ends, total };
+  } catch (err) {
+    frames.forEach(f => f.close());
+    throw err;
+  } finally {
+    decoder.close();
+  }
+}
+
+// Lo que se ve de una imagen cuando lleva t segundos en pantalla
+function fxImageFrame(im, t) {
+  if (!im.gif) return im.img;
+  const { frames, ends, total } = im.gif;
+  const at = Math.max(0, t) % total;
+  const i = ends.findIndex(end => at < end);
+  return frames[i < 0 ? frames.length - 1 : i];
+}
+
+// Suelta las imágenes que no son del vídeo abierto
+function dropFxImages(keep) {
+  Object.keys(fxImages).forEach(id => {
+    if (keep && keep[id]) return;
+    if (fxImages[id].gif) fxImages[id].gif.frames.forEach(f => f.close());
+    delete fxImages[id];
   });
 }
 
@@ -198,7 +257,7 @@ function isLightColor(hex) {
 
 // Dibuja un efecto en un lienzo de w x h (la lupa y el difuminado van aparte,
 // porque necesitan el vídeo: aquí solo sale su contorno mientras se dibujan)
-function drawEffect(ctx, fx, w, h) {
+function drawEffect(ctx, fx, w, h, t = fx.start) {
   if (fx.tool === 'pen' && !(fx.points && fx.points.length > 1)) return;
   const lw = Math.max(2, h * 0.006) * (fx.width || 1);
   ctx.save();
@@ -273,7 +332,7 @@ function drawEffect(ctx, fx, w, h) {
     ctx.fillText(label, 0, r * 0.06);
   } else if (fx.tool === 'image') {
     const im = fxImages[fx.imageId];
-    if (im) ctx.drawImage(im.img, x, y, b.w, b.h);
+    if (im) ctx.drawImage(fxImageFrame(im, t - fx.start), x, y, b.w, b.h);
   } else if (fx.tool === 'text') {
     const m = textMetrics(fx, h);
     ctx.font = m.font;
@@ -348,7 +407,7 @@ function drawActiveEffects(ctx, effects, t, video) {
   active.forEach(fx => {
     if (fx.tool === 'blur') return;
     if (fx.tool === 'zoom') drawZoomPanel(ctx, fx, blurs, video, vw, vh);
-    else drawEffect(ctx, fx, w, h);
+    else drawEffect(ctx, fx, w, h, t);
   });
 }
 

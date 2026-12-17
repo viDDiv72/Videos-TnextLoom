@@ -813,9 +813,10 @@ ipcMain.handle('export-video', async (e, { sourcePath, width, height, duration, 
 
     const args = ['-i', sourcePath];
     valid.forEach((ov, i) => {
-      const png = path.join(tmpDir, `efecto-${i}.png`);
-      fs.writeFileSync(png, Buffer.from(ov.dataUrl.split(',')[1], 'base64'));
-      args.push('-loop', '1', '-i', png);
+      const file = path.join(tmpDir, `efecto-${i}.${ov.gif ? 'gif' : 'png'}`);
+      fs.writeFileSync(file, Buffer.from(ov.dataUrl.split(',')[1], 'base64'));
+      if (ov.gif) args.push('-ignore_loop', '0', '-t', (ov.end - ov.start + 0.1).toFixed(3), '-i', file);
+      else args.push('-loop', '1', '-i', file);
     });
 
     // Une los tramos que se conservan
@@ -877,7 +878,30 @@ ipcMain.handle('export-video', async (e, { sourcePath, width, height, duration, 
     // Textos y dibujos encima, en su tramo ya recalculado
     valid.forEach((ov, i) => {
       const out = `[o${i}]`;
-      chains.push(`${last}[${i + 1}:v]overlay=0:0:enable='between(t,${ov.s.toFixed(3)},${ov.e.toFixed(3)})'${out}`);
+      let layer = `[${i + 1}:v]`;
+      let pos = '0:0';
+      if (ov.gif) {
+        const { cx, cy, rot } = ov.gif;
+        const w = Math.max(1, Math.round(ov.gif.w));
+        const h = Math.max(1, Math.round(ov.gif.h));
+        const cos = Math.abs(Math.cos(rot));
+        const sin = Math.abs(Math.sin(rot));
+        const ow = rot ? Math.ceil(w * cos + h * sin) : w;
+        const oh = rot ? Math.ceil(w * sin + h * cos) : h;
+        const turn = rot ? `,rotate=${rot.toFixed(5)}:ow=${ow}:oh=${oh}:c=black@0` : '';
+        // El GIF avanza con el vídeo original: en los cortes también se salta su parte
+        const spans = keeps
+          .map(k => ({ a: Math.max(k.start, ov.start), b: Math.min(k.end, ov.end) }))
+          .filter(k => k.b > k.a);
+        const seen = spans.map(k => `gte(t,${k.a.toFixed(3)})*lt(t,${k.b.toFixed(3)})`).join('+');
+        const time = spans.map(k => `clip(T-${k.a.toFixed(3)},0,${(k.b - k.a).toFixed(3)})`).join('+');
+        // premultiply: al cambiar de tamaño no aparece un borde claro en lo transparente
+        chains.push(`${layer}format=gbrap,premultiply=inplace=1,scale=${w}:${h},setsar=1${turn},unpremultiply=inplace=1,format=rgba,`
+          + `fps=30,settb=1/1000,setpts='PTS+${ov.start.toFixed(3)}/TB',select='${seen}',setpts='(${ov.s.toFixed(3)}+${time})/TB'[g${i}]`);
+        layer = `[g${i}]`;
+        pos = `${Math.round(cx - ow / 2)}:${Math.round(cy - oh / 2)}`;
+      }
+      chains.push(`${last}${layer}overlay=${pos}:enable='between(t,${ov.s.toFixed(3)},${ov.e.toFixed(3)})'${out}`);
       last = out;
     });
 

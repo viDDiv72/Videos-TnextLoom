@@ -1195,7 +1195,7 @@ const TOOL_HINTS = {
   zoom: 'Lupa: arrastra sobre la zona que quieres ampliar. Después puedes mover la zona (naranja) y el recuadro (morado).',
   focus: 'Foco: arrastra sobre la zona que quieres destacar. El resto se oscurece.',
   blur: 'Difuminar: arrastra sobre lo que quieres tapar.',
-  image: 'Imagen: elige un PNG o JPG.'
+  image: 'Imagen: elige un PNG, un JPG o un GIF animado.'
 };
 
 function updateToolHint() {
@@ -1355,8 +1355,26 @@ function updateEditorPointer(e) {
   wrap.style.cursor = cursor;
 }
 
-// Imagen o logo: se reduce a 1000 px como máximo y se coloca en el centro
+// Los GIF se guardan enteros dentro de la edición: más grandes la harían lenta
+const GIF_MAX_MB = 20;
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(file);
+  });
+}
+
+// Imagen o logo: se reduce a 1000 px como máximo y se coloca en el centro.
+// Los GIF se guardan tal cual para no perder el movimiento.
 async function addImageEffect(file) {
+  const isGif = file.type === 'image/gif';
+  if (isGif && file.size > GIF_MAX_MB * 1024 * 1024) {
+    alert(`Ese GIF ocupa demasiado. El máximo son ${GIF_MAX_MB} MB.`);
+    return;
+  }
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
@@ -1368,7 +1386,7 @@ async function addImageEffect(file) {
     c.height = Math.max(1, Math.round(img.naturalHeight * k));
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
     const imageId = `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-    await loadFxImage(imageId, c.toDataURL('image/png'));
+    await loadFxImage(imageId, isGif ? await fileToDataUrl(file) : c.toDataURL('image/png'));
 
     const video = $('#editor-video');
     const vw = video.videoWidth || 16;
@@ -1384,7 +1402,7 @@ async function addImageEffect(file) {
       start: t, end: t + dur
     });
   } catch (err) {
-    alert('No se pudo abrir la imagen. Prueba con un PNG o JPG.');
+    alert('No se pudo abrir la imagen. Prueba con un PNG, JPG o GIF.');
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -2063,6 +2081,10 @@ function buildExportData(recPath, edit, dur, vw, vh) {
     } else if (fx.tool === 'zoom') {
       zooms.push({ ...span, ...zoomGeometry(fx, vw, vh) });
       overlays.push({ ...span, dataUrl: renderEffectPng(zoomFrame(fx, vw, vh), vw, vh) });
+    } else if (fx.tool === 'image' && fxImages[fx.imageId] && fxImages[fx.imageId].gif) {
+      // GIF animado: lo mueve FFmpeg a partir del archivo original
+      const { cx, cy, w, h, rot } = fxBox(fx, 'main', vw, vh);
+      overlays.push({ ...span, gif: { cx, cy, w, h, rot }, dataUrl: fxImages[fx.imageId].src });
     } else {
       overlays.push({ ...span, dataUrl: renderEffectPng(fx, vw, vh) });
     }
@@ -2106,10 +2128,15 @@ function hasEdit(edit) {
     || (edit.cuts || []).length > 0 || (edit.effects || []).length > 0);
 }
 
+// Para saber si algo ha cambiado bastan los nombres de las imágenes, que pesan mucho
+function editSnap(edit) {
+  return JSON.stringify({ ...edit, images: Object.keys(edit.images) });
+}
+
 function flushEdit() {
   if (!editSession || !state.currentVideoFile || state.currentVideoFile.path !== editSession.path) return;
   const edit = currentEdit();
-  const snap = JSON.stringify(edit);
+  const snap = editSnap(edit);
   if (snap === editSession.snap) return;
   editSession.snap = snap;
   window.tnextloom.writeFileJson(editFilePath(editSession.path), edit);
@@ -2119,6 +2146,7 @@ async function loadEdit(rec) {
   const saved = await window.tnextloom.readFileJson(editFilePath(rec.path));
   if (saved) await loadFxImages(saved.images);
   if (!state.currentVideoFile || state.currentVideoFile.path !== rec.path) return;
+  dropFxImages(saved && saved.images);
   if (saved) {
     state.effects = saved.effects || [];
     state.trimStart = saved.trimStart ?? null;
@@ -2129,7 +2157,7 @@ async function loadEdit(rec) {
     renderTimeline();
     updateTrimInfo();
   }
-  editSession = { path: rec.path, snap: JSON.stringify(currentEdit()) };
+  editSession = { path: rec.path, snap: editSnap(currentEdit()) };
 }
 
 setInterval(flushEdit, 2000);

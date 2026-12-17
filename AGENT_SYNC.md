@@ -146,6 +146,13 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **GIF animados como efecto «Imagen»** (Claude, 17/12/2026, pedido por el usuario). Sin publicar todavía (posterior a 1.4.7).
+  - El GIF se guarda entero en `images` del `.edit.json` (máximo 20 MB, `GIF_MAX_MB`). Vista previa: `decodeGif` y `fxImageFrame` en `effects.js`. Se repite en bucle desde el inicio del efecto y solo se mueve al reproducir.
+  - Exportación: `buildExportData` manda `gif: {cx, cy, w, h, rot}` y FFmpeg anima el archivo original. El GIF sigue el tiempo del vídeo original, así que los cortes también saltan su parte.
+  - `editSnap` compara las ediciones sin el contenido de las imágenes, para que el guardado cada 2 s no vaya lento. `dropFxImages` libera las del vídeo anterior.
+  - Solo GIF: WebP y PNG animados salen fijos.
+  - Probado en la app de Windows con un perfil aparte: transparencia, giro, corte, exportación, reapertura y unión. Sin probar en Mac ni con GIF grandes.
+
 - **Teleprompter sincronizado, tamaño de imágenes y vídeos importados** (Claude, 17/12/2026, pedido por el usuario). Sin publicar todavía (posterior a 1.4.7).
   - Teleprompter: el texto se para y continúa con la grabación, se pause desde donde se pause (`rec-state`). Con la grabación en pausa, «Empezar» y la barra espaciadora no lo mueven. Al parar se cierra, como antes.
   - Imágenes: las esquinas mantienen la proporción y los lados la estiran. En la lista: «Tamaño %», «Ajustar al vídeo» y «Llenar» (`setImageWidth`, `placeImage` en `effects.js`).
