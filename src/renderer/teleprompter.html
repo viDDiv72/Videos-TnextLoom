@@ -68,7 +68,7 @@
     const START_SPEED = 2;  // siempre empieza a velocidad 2
     let speed = START_SPEED;   // 1 (lento) ... 10 (rápido)
     let fontSize = 36;
-    let scrolling = false;     // el texto empieza parado: lo lanzas tú
+    let scrolling = false;     // el texto empieza parado y arranca solo al empezar la grabación
     let last = performance.now();
     let carry = 0;             // píxeles acumulados fraccionarios
 
@@ -118,6 +118,9 @@
       btnRecPause.textContent = paused ? 'Continuar grabación' : 'Pausar grabación';
       btnRecPause.classList.toggle('on', paused);
     });
+
+    // Arranca solo cuando empieza la grabación, después de la cuenta atrás
+    window.tnextloom.onTeleprompterPlay(() => setScrolling(true));
 
     // Barra espaciadora para empezar o pausar el texto
     document.addEventListener('keydown', (e) => {

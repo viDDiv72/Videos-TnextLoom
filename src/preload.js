@@ -69,6 +69,12 @@ contextBridge.exposeInMainWorld('tnextloom', {
   detectSilences: (opts) => ipcRenderer.invoke('detect-silences', opts),
   getAppVersion: () => ipcRenderer.invoke('app-version'),
   teleprompterCommand: (action) => ipcRenderer.send('teleprompter-command', action),
+  startTeleprompter: () => ipcRenderer.send('teleprompter-start'),
+  onTeleprompterPlay: (cb) => {
+    const listener = () => cb();
+    ipcRenderer.on('teleprompter-play', listener);
+    return () => ipcRenderer.removeListener('teleprompter-play', listener);
+  },
   notifyRecordingState: (paused) => ipcRenderer.send('recording-state', paused),
   onRecordingState: (cb) => {
     const listener = (_e, paused) => cb(paused);

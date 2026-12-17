@@ -62,6 +62,7 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 | `package.json` | Scripts (`start`, `build:win`, `build:mac`) y configuración de electron-builder |
 | `src/main.js` | Proceso principal: ventanas, overlay, IPC y archivos de grabaciones |
 | `src/preload.js` | `contextBridge`: expone `window.tnextloom` al renderer |
+| `src/renderer/effects.js` | Efectos del editor: geometría, dibujo y tiradores |
 | `src/renderer/app.js` | Lógica de la interfaz (~680 líneas): grabar, biblioteca, editor, comentarios, ajustes |
 | `src/renderer/index.html` | Pestañas: Grabar, Biblioteca, Editor, Ajustes |
 | `src/renderer/overlay.html` | Ventana de la burbuja de cámara (redonda, arrastrable) |
@@ -144,6 +145,14 @@ npm run build:win  # instalador NSIS en dist/
 ---
 
 ## 7. Historial (lo último arriba)
+
+- **Efectos editables, seis efectos nuevos y teleprompter automático** (Claude, 17/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.7).
+  - `src/renderer/effects.js` (nuevo, se carga antes que `app.js`): geometría, dibujo, tiradores y arrastre de los efectos. Todos se mueven, agrandan y giran (`fx.rot`, radianes); flecha y línea se ajustan por sus extremos; **Difuminar no gira**. La lupa tiene zona (`x..y2`) y recuadro (`fx.panel`) independientes.
+  - Nuevos: `line`, `marker`, `step`, `focus`, `blur`, `image`. Grosor en `fx.width`. Las imágenes van en `images` dentro de `.edit.json`, no en cada efecto.
+  - Orden de dibujo (`fxDrawOrder`), igual en vista previa y exportación: difuminados, lupas, focos y el resto. El difuminado va debajo para que la lupa no enseñe lo tapado: no cambiar ese orden.
+  - Tras poner un efecto se pasa a «Mover» (menos en Dibujo). La barra de herramientas está encima del vídeo, ya no lo tapa.
+  - El texto del teleprompter arranca solo al empezar la grabación (`teleprompter-start` → `teleprompter-play`), con o sin cuenta atrás.
+  - Probado en la app de Windows con un perfil aparte: ratón en todos los efectos, exportación comparada con la vista previa, cortes, unión, ediciones antiguas y teleprompter (con captura simulada). Sin probar en Mac.
 
 - **Release 1.4.7: firma ad-hoc en macOS** (Claude, 16/12/2026). Un usuario con M4 vio «TnextLoom está dañado y no se puede abrir» con 1.4.5. Causa probable: la app no tenía firma válida tras el empaquetado. Se añade `build/adhoc-sign.js` como `afterPack` en `package.json`: firma con `codesign --sign -` y verifica con `--verify --strict`. No es firma de Apple Developer: no hay notarización ni actualización automática en Mac. Publicada con Windows y Mac. Pendiente: confirmar en el M4 que abre con clic derecho → Abrir. Si sigue el aviso de «dañado», quitar la marca de descarga: `xattr -cr /Applications/TnextLoom.app`.
 

@@ -40,6 +40,8 @@ let teleprompterPosition = 'bottom';
 
 // Texto del teleprompter para la ventana que lo pide
 let teleprompterScript = '';
+// La grabación ya ha empezado: el texto del teleprompter se pone en marcha solo
+let teleprompterRunning = false;
 
 // Actualizaciones: si hay una grabación en curso, el aviso espera a que termine
 let recordingActive = false;
@@ -279,6 +281,10 @@ function teleprompterReserve() {
     : { top: 0, bottom: TELEPROMPTER_STRIP_DIP };
 }
 
+function sendTeleprompterPlay() {
+  if (teleprompterWindow && !teleprompterWindow.isDestroyed()) teleprompterWindow.webContents.send('teleprompter-play');
+}
+
 function closeTeleprompter() {
   if (teleprompterWindow && !teleprompterWindow.isDestroyed()) teleprompterWindow.close();
   teleprompterWindow = null;
@@ -313,6 +319,10 @@ function createTeleprompterWindow(displayId) {
   teleprompterWindow.setAlwaysOnTop(true, 'screen-saver');
   teleprompterWindow.setMenuBarVisibility(false);
   teleprompterWindow.on('closed', () => { teleprompterWindow = null; });
+  // Sin cuenta atrás, la grabación puede empezar antes de que la ventana cargue
+  teleprompterWindow.webContents.on('did-finish-load', () => {
+    if (teleprompterRunning) sendTeleprompterPlay();
+  });
   teleprompterWindow.loadFile(path.join(__dirname, 'renderer', 'teleprompter.html'));
 }
 
@@ -768,7 +778,7 @@ ipcMain.handle('detect-silences', async (e, { filePath, noiseDb = -35, minSec = 
   }
 });
 
-ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, zooms, cuts, tempOutput }) => {
+ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, zooms, blurs, cuts, tempOutput }) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tnextloom-'));
   try {
     const start = Math.max(0, trimStart ?? 0);
@@ -822,17 +832,37 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
     });
     chains.push(`${pieces.join('')}concat=n=${keeps.length}:v=1:a=${withAudio ? 1 : 0}[vcat]${withAudio ? '[acat]' : ''}`);
 
-    // Lupas: una copia del vídeo, recortada y ampliada en la esquina, solo en su tramo
     let last = '[vcat]';
+
+    // Difuminados: van primero, para que la lupa tampoco enseñe lo que está tapado.
+    // La zona se reduce a unos pocos puntos y se amplía: no se puede recuperar.
+    (blurs || [])
+      .map(b => ({ ...b, s: mapTime(b.start), e: mapTime(b.end) }))
+      .filter(b => b.e > b.s + 0.01)
+      .forEach((b, i) => {
+        chains.push(`${last}split=2[bm${i}][bc${i}]`);
+        chains.push(`[bc${i}]crop=${b.w}:${b.h}:${b.x}:${b.y},scale=${b.n}:${b.m}:flags=area,scale=${b.w}:${b.h}:flags=bilinear[bs${i}]`);
+        chains.push(`[bm${i}][bs${i}]overlay=${b.x}:${b.y}:enable='between(t,${b.s.toFixed(3)},${b.e.toFixed(3)})'[bo${i}]`);
+        last = `[bo${i}]`;
+      });
+
+    // Lupas: una copia del vídeo, recortada, ampliada y girada, solo en su tramo
     if (lupas.length) {
-      chains.push(`[vcat]split=${lupas.length + 1}[vb]${lupas.map((_, i) => `[zc${i}]`).join('')}`);
+      chains.push(`${last}split=${lupas.length + 1}[vb]${lupas.map((_, i) => `[zc${i}]`).join('')}`);
       lupas.forEach((z, i) => {
-        chains.push(`[zc${i}]crop=${z.crop.w}:${z.crop.h}:${z.crop.x}:${z.crop.y},scale=${z.panel.w}:${z.panel.h}[zs${i}]`);
+        const { w, h, rot = 0 } = z.panel;
+        const cos = Math.abs(Math.cos(rot));
+        const sin = Math.abs(Math.sin(rot));
+        // Al girar, la caja crece para que quepan las esquinas (con fondo transparente)
+        z.ow = rot ? Math.ceil((w * cos + h * sin) / 2) * 2 : w;
+        z.oh = rot ? Math.ceil((w * sin + h * cos) / 2) * 2 : h;
+        const turn = rot ? `,format=rgba,rotate=${rot.toFixed(5)}:ow=${z.ow}:oh=${z.oh}:c=none` : '';
+        chains.push(`[zc${i}]crop=${z.crop.w}:${z.crop.h}:${z.crop.x}:${z.crop.y},scale=${z.panel.w}:${z.panel.h},setsar=1${turn}[zs${i}]`);
       });
       last = '[vb]';
       lupas.forEach((z, i) => {
         const out = `[oz${i}]`;
-        chains.push(`${last}[zs${i}]overlay=${z.panel.x}:${z.panel.y}:enable='between(t,${z.s.toFixed(3)},${z.e.toFixed(3)})'${out}`);
+        chains.push(`${last}[zs${i}]overlay=${Math.round(z.panel.cx - z.ow / 2)}:${Math.round(z.panel.cy - z.oh / 2)}:enable='between(t,${z.s.toFixed(3)},${z.e.toFixed(3)})'${out}`);
         last = out;
       });
     }
@@ -1093,6 +1123,7 @@ ipcMain.on('recording-started', (e, opts = {}) => {
 
   if (teleprompterOn) {
     teleprompterScript = opts.teleprompterText || '';
+    teleprompterRunning = false;
     createTeleprompterWindow(opts.displayId);
   }
   if (opts.showBubble) {
@@ -1153,6 +1184,12 @@ ipcMain.on('set-bubble-offset', (e, { displayId, x, y }) => {
 // Botones del teleprompter: pausar y parar la grabación
 ipcMain.on('teleprompter-command', (e, action) => {
   if (action === 'pause' || action === 'stop') sendShortcut(action);
+});
+
+// La grabación acaba de empezar (tras la cuenta atrás): arranca el texto
+ipcMain.on('teleprompter-start', () => {
+  teleprompterRunning = true;
+  sendTeleprompterPlay();
 });
 
 // La ventana principal avisa si la grabación está en pausa, y se lo mostramos al teleprompter

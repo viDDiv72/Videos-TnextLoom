@@ -565,6 +565,8 @@ async function startRecording() {
 
     startMicLevel(state.micStream);
     startTimer();
+    // El texto del teleprompter empieza a la vez que la grabación
+    if (useTeleprompter) window.tnextloom.startTeleprompter();
   } catch (err) {
     console.error('Error al iniciar grabación:', err);
     alert('No se pudo iniciar la grabación: ' + err.message);
@@ -1146,21 +1148,6 @@ function clamp01(v) {
   return Math.min(1, Math.max(0, v));
 }
 
-function drawArrow(ctx, x, y, x2, y2, lw) {
-  const head = Math.max(12, lw * 5);
-  const ang = Math.atan2(y2 - y, x2 - x);
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
-  ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
-  ctx.closePath();
-  ctx.fill();
-}
-
 // ---------- Editor: deshacer, lupa, arrastre y atajos ----------
 const history = { stack: [] };
 
@@ -1182,92 +1169,6 @@ function undo() {
   renderTimeline();
 }
 
-// Lupa: el recuadro elegido se ve ampliado en la esquina inferior derecha.
-// Devuelve el recorte del vídeo y el lugar donde se ve, en píxeles del vídeo.
-function zoomGeometry(fx, vw, vh) {
-  const x0 = Math.min(fx.x, fx.x2);
-  const x1 = Math.max(fx.x, fx.x2);
-  const y0 = Math.min(fx.y, fx.y2);
-  const y1 = Math.max(fx.y, fx.y2);
-  const cw = Math.max(2, Math.round((x1 - x0) * vw / 2) * 2);
-  const ch = Math.max(2, Math.round((y1 - y0) * vh / 2) * 2);
-  const cx = Math.max(0, Math.min(vw - cw, Math.round(x0 * vw / 2) * 2));
-  const cy = Math.max(0, Math.min(vh - ch, Math.round(y0 * vh / 2) * 2));
-  const pw = Math.round(vw * 0.34 / 2) * 2;
-  const ph = Math.round(pw * ch / cw / 2) * 2;
-  const margin = Math.round(vw * 0.03);
-  return {
-    crop: { x: cx, y: cy, w: cw, h: ch },
-    panel: { x: vw - pw - margin, y: vh - ph - margin, w: pw, h: ph }
-  };
-}
-
-// Dibuja la lupa en la vista previa (el vídeo se ve ampliado dentro del recuadro)
-function drawZoomPanel(ctx, fx, vw, vh, video, scale) {
-  const g = zoomGeometry(fx, vw, vh);
-  ctx.drawImage(video, g.crop.x, g.crop.y, g.crop.w, g.crop.h,
-    g.panel.x * scale, g.panel.y * scale, g.panel.w * scale, g.panel.h * scale);
-  drawEffect(ctx, {
-    tool: 'rect', color: fx.color,
-    x: g.panel.x / vw, y: g.panel.y / vh,
-    x2: (g.panel.x + g.panel.w) / vw, y2: (g.panel.y + g.panel.h) / vh
-  }, ctx.canvas.width, ctx.canvas.height);
-}
-
-// Caja que ocupa un efecto, en fracciones del vídeo (para saber sobre qué se hace clic)
-function effectBox(fx, w, h) {
-  if (fx.tool === 'pen' && fx.points && fx.points.length) {
-    const xs = fx.points.map(p => p.x);
-    const ys = fx.points.map(p => p.y);
-    return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) };
-  }
-  if (fx.tool === 'text') {
-    const size = Math.round(h * 0.05 * (fx.size || 1));
-    const c = document.createElement('canvas').getContext('2d');
-    c.font = `bold ${size}px "Segoe UI", system-ui, sans-serif`;
-    const pad = size * 0.3;
-    const tw = c.measureText(fx.text).width;
-    return { x0: fx.x, y0: fx.y, x1: fx.x + (tw + pad * 2) / w, y1: fx.y + (size + pad * 2) / h };
-  }
-  return {
-    x0: Math.min(fx.x, fx.x2), y0: Math.min(fx.y, fx.y2),
-    x1: Math.max(fx.x, fx.x2), y1: Math.max(fx.y, fx.y2)
-  };
-}
-
-// Efecto activo en ese momento bajo el punto (el último dibujado gana)
-function effectAt(pos, t, w, h) {
-  const hits = state.effects.filter(fx => t >= fx.start && t <= fx.end);
-  for (let i = hits.length - 1; i >= 0; i--) {
-    const b = effectBox(hits[i], w, h);
-    const m = 0.01;
-    if (pos.x >= b.x0 - m && pos.x <= b.x1 + m && pos.y >= b.y0 - m && pos.y <= b.y1 + m) return hits[i];
-  }
-  return null;
-}
-
-// Efecto bajo el ratón en la vista previa (con cualquier herramienta), o null
-function hitEffect(e) {
-  if (!fitCanvas()) return null;
-  const canvas = $('#annotation-canvas');
-  const r = canvas.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return null;
-  const pos = canvasPos(e);
-  const fx = effectAt(pos, $('#editor-video').currentTime, canvas.width, canvas.height);
-  return fx ? { fx, pos } : null;
-}
-
-// Mueve un efecto desde su posición original, sin acumular errores
-function moveEffect(fx, dx, dy, orig) {
-  fx.x = orig.x + dx;
-  fx.y = orig.y + dy;
-  if (orig.x2 !== undefined) {
-    fx.x2 = orig.x2 + dx;
-    fx.y2 = orig.y2 + dy;
-  }
-  if (orig.points) fx.points = orig.points.map(p => ({ x: p.x + dx, y: p.y + dy }));
-}
-
 function deleteEffect(id) {
   snapshot();
   state.effects = state.effects.filter(f => f.id !== id);
@@ -1282,13 +1183,19 @@ function setTool(name) {
 }
 
 const TOOL_HINTS = {
-  select: 'Ver y mover: arrastra un efecto para cambiar su sitio.',  // el resto de herramientas también mueven un efecto si haces clic sobre él
+  select: 'Mover: haz clic en un efecto para moverlo. Esquinas: tamaño. Punto de color: girar (Mayús, de 15° en 15°).',
   arrow: 'Flecha: arrastra sobre el vídeo.',
+  line: 'Línea: arrastra sobre el vídeo.',
   rect: 'Resaltar: arrastra para marcar un cuadro.',
   ellipse: 'Círculo: arrastra para rodear algo.',
-  pen: 'Dibujo libre: mantén el ratón pulsado y dibuja.',
-  text: 'Texto: escribe el texto abajo y haz clic en el vídeo.',
-  zoom: 'Lupa: arrastra sobre la zona que quieres ampliar. Se ve en la esquina inferior derecha.'
+  marker: 'Marcador: arrastra sobre lo que quieres subrayar.',
+  pen: 'Dibujo libre: mantén el ratón pulsado y dibuja. Para ajustarlo, pulsa Mover.',
+  text: 'Texto: escribe el texto en la casilla y haz clic en el vídeo.',
+  step: 'Número de paso: haz clic donde quieras ponerlo. Se numeran solos.',
+  zoom: 'Lupa: arrastra sobre la zona que quieres ampliar. Después puedes mover la zona (naranja) y el recuadro (morado).',
+  focus: 'Foco: arrastra sobre la zona que quieres destacar. El resto se oscurece.',
+  blur: 'Difuminar: arrastra sobre lo que quieres tapar.',
+  image: 'Imagen: elige un PNG o JPG.'
 };
 
 function updateToolHint() {
@@ -1303,64 +1210,6 @@ function numberInput(v) {
   i.min = '0';
   i.value = v.toFixed(1);
   return i;
-}
-
-// Dibuja un efecto. Las coordenadas van de 0 a 1 para que sirvan tanto en la
-// vista previa como en el vídeo exportado (w y h son el tamaño del lienzo).
-function drawEffect(ctx, fx, w, h) {
-  ctx.save();
-  ctx.strokeStyle = fx.color;
-  ctx.fillStyle = fx.color;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const lw = Math.max(2, h * 0.006);
-  ctx.lineWidth = lw;
-  if (fx.tool === 'zoom') ctx.setLineDash([lw * 3, lw * 2]);
-
-  const x = fx.x * w;
-  const y = fx.y * h;
-
-  if (fx.tool === 'rect') {
-    const x2 = fx.x2 * w;
-    const y2 = fx.y2 * h;
-    ctx.strokeRect(Math.min(x, x2), Math.min(y, y2), Math.abs(x2 - x), Math.abs(y2 - y));
-  } else if (fx.tool === 'ellipse') {
-    const x2 = fx.x2 * w;
-    const y2 = fx.y2 * h;
-    ctx.beginPath();
-    ctx.ellipse((x + x2) / 2, (y + y2) / 2, Math.abs(x2 - x) / 2, Math.abs(y2 - y) / 2, 0, 0, Math.PI * 2);
-    ctx.stroke();
-  } else if (fx.tool === 'zoom') {
-    // Zona que se amplía (la lupa se ve aparte, en la esquina)
-    const x2 = fx.x2 * w;
-    const y2 = fx.y2 * h;
-    ctx.strokeRect(Math.min(x, x2), Math.min(y, y2), Math.abs(x2 - x), Math.abs(y2 - y));
-  } else if (fx.tool === 'arrow') {
-    drawArrow(ctx, x, y, fx.x2 * w, fx.y2 * h, lw);
-  } else if (fx.tool === 'pen' && fx.points && fx.points.length > 1) {
-    ctx.beginPath();
-    fx.points.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x * w, p.y * h) : ctx.lineTo(p.x * w, p.y * h)));
-    ctx.stroke();
-  } else if (fx.tool === 'text') {
-    const size = Math.round(h * 0.05 * (fx.size || 1));
-    ctx.font = `bold ${size}px "Segoe UI", system-ui, sans-serif`;
-    ctx.textBaseline = 'top';
-    const pad = size * 0.3;
-    const tw = ctx.measureText(fx.text).width;
-    ctx.fillStyle = 'rgba(0,0,0,0.6)';
-    ctx.fillRect(x - pad, y - pad, tw + pad * 2, size + pad * 2);
-    ctx.fillStyle = fx.color;
-    ctx.fillText(fx.text, x, y);
-  }
-  ctx.restore();
-}
-
-function renderEffectPng(fx, w, h) {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  drawEffect(c.getContext('2d'), fx, w, h);
-  return c.toDataURL('image/png');
 }
 
 // Ajusta el lienzo al cuadro real del vídeo (sin las franjas negras)
@@ -1397,14 +1246,13 @@ function renderPreview() {
   ctx.clearRect(0, 0, canvas.width, canvas.height);
   const video = $('#editor-video');
   const t = video.currentTime;
-  const vw = video.videoWidth || 1;
-  const vh = video.videoHeight || 1;
-  state.effects.forEach(fx => {
-    if (t < fx.start || t > fx.end) return;
-    if (fx.tool === 'zoom') drawZoomPanel(ctx, fx, vw, vh, video, canvas.width / vw);
-    else drawEffect(ctx, fx, canvas.width, canvas.height);
-  });
+  drawActiveEffects(ctx, state.effects, t, video);
   if (editor.drawing) drawEffect(ctx, editor.drawing, canvas.width, canvas.height);
+  // Marco y tiradores del efecto seleccionado (no mientras se reproduce)
+  const sel = state.effects.find(f => f.id === editor.selectedId);
+  if (sel && editor.tool === 'select' && video.paused && t >= sel.start && t <= sel.end) {
+    drawSelection(ctx, sel, canvasScale());
+  }
 }
 
 function updateCursor() {
@@ -1441,6 +1289,28 @@ function canvasPos(e) {
   };
 }
 
+// Píxeles del lienzo por píxel de pantalla
+function canvasScale() {
+  return $('#annotation-canvas').width / ($('#annotation-canvas').getBoundingClientRect().width || 1);
+}
+
+// Posición del ratón en píxeles del lienzo, también fuera de él
+function canvasPx(e) {
+  const r = $('#annotation-canvas').getBoundingClientRect();
+  const k = canvasScale();
+  return { x: (e.clientX - r.left) * k, y: (e.clientY - r.top) * k };
+}
+
+// Efecto, parte o tirador bajo el ratón en la vista previa, o null
+function hitEffect(e) {
+  if (!fitCanvas()) return null;
+  const canvas = $('#annotation-canvas');
+  const r = canvas.getBoundingClientRect();
+  const m = 10; // los tiradores del borde se pueden coger un poco por fuera
+  if (e.clientX < r.left - m || e.clientX > r.right + m || e.clientY < r.top - m || e.clientY > r.bottom + m) return null;
+  return pickFx(state.effects, editor.selectedId, $('#editor-video').currentTime, canvasPx(e), canvas.width, canvas.height, canvasScale());
+}
+
 function addEffect(fx) {
   snapshot();
   fx.id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1459,8 +1329,65 @@ function selectEffect(id) {
 }
 
 function describeEffect(fx) {
-  const names = { text: 'Texto', arrow: 'Flecha', rect: 'Resaltado', ellipse: 'Círculo', pen: 'Dibujo', zoom: 'Lupa' };
-  return fx.tool === 'text' ? `Texto: ${fx.text}` : names[fx.tool];
+  if (fx.tool === 'text') return `Texto: ${fx.text}`;
+  if (fx.tool === 'step') return `Paso ${fx.num}`;
+  return FX_NAMES[fx.tool];
+}
+
+// Cursor según lo que haya debajo: mover, agrandar o girar
+function updateEditorPointer(e) {
+  const wrap = $('.editor-video');
+  if (editor.tool !== 'select' || !$('#tab-editor').classList.contains('active')) {
+    wrap.style.cursor = '';
+    return;
+  }
+  const hit = hitEffect(e);
+  let cursor = '';
+  if (hit) {
+    const id = hit.handle && hit.handle.id;
+    if (id === 'rot') cursor = 'grab';
+    else if (id === 'size') {
+      const b = fxBox(hit.fx, hit.part, $('#annotation-canvas').width, $('#annotation-canvas').height);
+      const deg = (Math.atan2(hit.handle.y - b.cy, hit.handle.x - b.cx) * 180 / Math.PI + 360) % 180;
+      cursor = deg < 22.5 || deg >= 157.5 ? 'ew-resize' : deg < 67.5 ? 'nwse-resize' : deg < 112.5 ? 'ns-resize' : 'nesw-resize';
+    } else cursor = id ? 'crosshair' : 'move';
+  }
+  wrap.style.cursor = cursor;
+}
+
+// Imagen o logo: se reduce a 1000 px como máximo y se coloca en el centro
+async function addImageEffect(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const k = Math.min(1, 1000 / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k));
+    c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    const imageId = `img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+    await loadFxImage(imageId, c.toDataURL('image/png'));
+
+    const video = $('#editor-video');
+    const vw = video.videoWidth || 16;
+    const vh = video.videoHeight || 9;
+    const s = Math.min(vw * 0.3 / c.width, vh * 0.4 / c.height);
+    const w = c.width * s / vw;
+    const h = c.height * s / vh;
+    const t = video.currentTime;
+    const dur = Math.max(0.5, Number($('#annotation-duration').value) || 3);
+    addEffect({
+      tool: 'image', imageId, color: '#94a3b8',
+      x: 0.5 - w / 2, y: 0.5 - h / 2, x2: 0.5 + w / 2, y2: 0.5 + h / 2,
+      start: t, end: t + dur
+    });
+  } catch (err) {
+    alert('No se pudo abrir la imagen. Prueba con un PNG o JPG.');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function setupEditorOnce() {
@@ -1477,8 +1404,17 @@ function setupEditorOnce() {
       editor.tool = btn.dataset.tool;
       canvas.style.pointerEvents = editor.tool === 'select' ? 'none' : 'auto';
       updateToolHint();
+      if (editor.tool === 'image') $('#effect-image-file').click();
     });
   });
+
+  $('#effect-image-file').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    setTool('select');
+    if (file) await addImageEffect(file);
+  });
+  $('#effect-image-file').addEventListener('cancel', () => setTool('select'));
 
   $('#btn-clear-annotations').addEventListener('click', () => {
     if (state.effects.length && confirm('¿Borrar todos los textos y efectos?')) {
@@ -1491,9 +1427,7 @@ function setupEditorOnce() {
   });
 
   canvas.addEventListener('mousedown', (e) => {
-    if (editor.tool === 'select') return;
-    // Sobre un efecto existente se mueve, no se dibuja uno nuevo
-    if (hitEffect(e)) return;
+    if (editor.tool === 'select' || editor.tool === 'image' || e.button !== 0) return;
     const pos = canvasPos(e);
     const t = video.currentTime;
     const dur = Math.max(0.5, Number($('#annotation-duration').value) || 3);
@@ -1506,11 +1440,19 @@ function setupEditorOnce() {
         return;
       }
       addEffect({ tool: 'text', text, color, size: editor.textSize || 1, x: pos.x, y: pos.y, start: t, end: t + dur });
+      // Tras soltar el clic se pasa a Mover, para ajustar el efecto recién puesto
+      editor.backToSelect = true;
+      return;
+    }
+    if (editor.tool === 'step') {
+      const num = state.effects.reduce((n, f) => (f.tool === 'step' ? Math.max(n, f.num) : n), 0) + 1;
+      addEffect({ tool: 'step', num, color, size: 1, x: pos.x, y: pos.y, start: t, end: t + dur });
+      editor.backToSelect = true;
       return;
     }
 
     editor.drawing = {
-      tool: editor.tool, color,
+      tool: editor.tool, color, width: Number($('#annotation-width').value) || 1,
       x: pos.x, y: pos.y, x2: pos.x, y2: pos.y,
       points: [pos], start: t, end: t + dur
     };
@@ -1526,12 +1468,25 @@ function setupEditorOnce() {
   });
 
   const finishDrawing = () => {
+    if (editor.backToSelect) {
+      editor.backToSelect = false;
+      setTool('select');
+      return;
+    }
     const d = editor.drawing;
     if (!d) return;
     editor.drawing = null;
-    const moved = Math.hypot(d.x2 - d.x, d.y2 - d.y);
-    const valid = d.tool === 'pen' ? d.points.length > 1 : moved > 0.005;
-    if (valid) addEffect(d);
+    const dx = Math.abs(d.x2 - d.x);
+    const dy = Math.abs(d.y2 - d.y);
+    let valid;
+    if (d.tool === 'pen') valid = d.points.length > 1;
+    else if (fxIsLine(d)) valid = Math.hypot(dx, dy) > 0.01;
+    else valid = dx > 0.005 && dy > 0.005;
+    if (!valid) return;
+    if (d.tool !== 'pen') delete d.points;
+    addEffect(d);
+    // El dibujo libre sigue activo para hacer varios trazos; el resto pasa a Mover
+    if (d.tool !== 'pen') setTool('select');
   };
   canvas.addEventListener('mouseup', finishDrawing);
   canvas.addEventListener('mouseleave', finishDrawing);
@@ -1550,37 +1505,58 @@ function setupEditorOnce() {
   // Pista de la herramienta activa
   updateToolHint();
 
-  // Arrastrar un efecto con «Ver y mover» (el vídeo sigue funcionando en el resto)
+  // Con «Mover»: arrastrar el efecto, o sus tiradores para agrandarlo o girarlo
   const wrap = $('.editor-video');
   wrap.addEventListener('mousedown', (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || editor.tool !== 'select') return;
     const hit = hitEffect(e);
-    if (!hit) return;
-    const { fx, pos } = hit;
+    if (!hit) {
+      if (editor.selectedId) {
+        // Clic fuera: solo quita la selección, sin reproducir el vídeo
+        editor.selectedId = null;
+        editor.justMoved = true;
+        renderEffects();
+      }
+      return;
+    }
     e.preventDefault();
     e.stopPropagation();
-    editor.selectedId = fx.id;
-    snapshot();
-    editor.move = { fx, start: pos, orig: JSON.parse(JSON.stringify(fx)), moved: false };
+    if (document.activeElement) document.activeElement.blur();
+    video.pause();
+    const wasSelected = editor.selectedId === hit.fx.id;
+    editor.selectedId = hit.fx.id;
+    editor.move = { ...hit, wasSelected, start: canvasPx(e), orig: JSON.parse(JSON.stringify(hit.fx)), moved: false };
     renderEffects();
   });
   window.addEventListener('mousemove', (e) => {
     const mv = editor.move;
-    if (!mv) return;
-    const pos = canvasPos(e);
-    const dx = pos.x - mv.start.x;
-    const dy = pos.y - mv.start.y;
-    if (Math.abs(dx) + Math.abs(dy) > 0.002) mv.moved = true;
-    moveEffect(mv.fx, dx, dy, mv.orig);
+    if (!mv) {
+      updateEditorPointer(e);
+      return;
+    }
+    const p = canvasPx(e);
+    const k = canvasScale();
+    if (!mv.moved) {
+      if (Math.hypot(p.x - mv.start.x, p.y - mv.start.y) < 3 * k) return;
+      mv.moved = true;
+      snapshot();
+    }
+    dragFx(mv, p, canvas.width, canvas.height, k, e.shiftKey);
   });
   window.addEventListener('mouseup', () => {
     const mv = editor.move;
+    if (editor.justMoved || mv) {
+      editor.justMoved = true;
+      setTimeout(() => { editor.justMoved = false; }, 0);
+    }
     if (!mv) return;
     editor.move = null;
-    if (mv.moved) {
-      editor.justMoved = true;
-      renderEffects();
+    if (!mv.moved && mv.wasSelected && !mv.handle) {
+      // Clic sin arrastrar sobre efectos que se solapan: pasa al siguiente
+      const next = pickOtherFx(state.effects, mv.fx, video.currentTime, mv.start, canvas.width, canvas.height, canvasScale());
+      if (next) editor.selectedId = next.id;
     }
+    renderEffects();
   });
   // Tras arrastrar, el clic de soltar no debe pausar o reproducir el vídeo
   wrap.addEventListener('click', (e) => {
@@ -1702,7 +1678,10 @@ function renderEffects() {
         renderEffects();
       });
       const size = document.createElement('select');
-      [['0.8', 'Pequeño'], ['1', 'Normal'], ['1.4', 'Grande']].forEach(([v, label]) => {
+      const sizes = [['0.8', 'Pequeño'], ['1', 'Normal'], ['1.4', 'Grande']];
+      const cur = String(fx.size || 1);
+      if (!sizes.some(([v]) => v === cur)) sizes.push([cur, 'A medida']);
+      sizes.forEach(([v, label]) => {
         const o = document.createElement('option');
         o.value = v;
         o.textContent = label;
@@ -1715,14 +1694,61 @@ function renderEffects() {
       });
       style.append('Texto ', txt, ' ', size);
     }
-    const color = document.createElement('input');
-    color.type = 'color';
-    color.value = fx.color;
-    color.addEventListener('change', () => {
-      snapshot();
-      fx.color = color.value;
-    });
-    style.append(' Color ', color);
+    if (fx.tool === 'step') {
+      const num = numberInput(fx.num);
+      num.step = '1';
+      num.value = fx.num;
+      num.addEventListener('change', () => {
+        const v = Math.round(Number(num.value));
+        if (!Number.isFinite(v) || v < 0) return renderEffects();
+        snapshot();
+        fx.num = v;
+        renderEffects();
+      });
+      style.append('Número ', num);
+    }
+    if (fxHasWidth(fx)) {
+      const width = document.createElement('select');
+      FX_WIDTHS.forEach(([v, label]) => {
+        const o = document.createElement('option');
+        o.value = v;
+        o.textContent = label;
+        if (String(fx.width || 1) === v) o.selected = true;
+        width.appendChild(o);
+      });
+      width.addEventListener('change', () => {
+        snapshot();
+        fx.width = Number(width.value);
+      });
+      style.append('Grosor ', width);
+    }
+    if (fxHasColor(fx)) {
+      const color = document.createElement('input');
+      color.type = 'color';
+      color.value = fx.color;
+      color.addEventListener('change', () => {
+        snapshot();
+        fx.color = color.value;
+      });
+      style.append(' Color ', color);
+    }
+    if (fxCanRotate(fx)) {
+      const { videoWidth: vw, videoHeight: vh } = $('#editor-video');
+      const angle = numberInput(0);
+      angle.step = '1';
+      angle.min = '-180';
+      angle.max = '180';
+      angle.value = fxAngleDeg(fx, vw || 16, vh || 9);
+      angle.addEventListener('change', () => {
+        const v = Number(angle.value);
+        if (!Number.isFinite(v)) return renderEffects();
+        snapshot();
+        const orig = JSON.parse(JSON.stringify(fx));
+        setFxAngle(fx, orig, (v - fxAngleDeg(fx, vw || 16, vh || 9)) * Math.PI / 180, vw || 16, vh || 9);
+        renderEffects();
+      });
+      style.append(' Giro ', angle, '°');
+    }
 
     item.append(head, times, style);
     list.appendChild(item);
@@ -1783,7 +1809,7 @@ function renderTimeline() {
     bar.className = 'timeline-bar';
     bar.style.left = pct(fx.start) + '%';
     bar.style.width = Math.max(0.4, pct(fx.end) - pct(fx.start)) + '%';
-    bar.style.background = fx.color;
+    bar.style.background = fxHasColor(fx) ? fx.color : '#94a3b8';
     bar.title = `${describeEffect(fx)} (${formatTime(fx.start)} - ${formatTime(fx.end)})`;
     bar.onclick = (e) => { e.stopPropagation(); selectEffect(fx.id); };
     track.appendChild(bar);
@@ -1999,21 +2025,17 @@ async function exportVideo() {
 function buildExportData(recPath, edit, dur, vw, vh) {
   const overlays = [];
   const zooms = [];
-  (edit.effects || []).forEach(fx => {
-    if (fx.tool === 'zoom') {
-      const g = zoomGeometry(fx, vw, vh);
-      zooms.push({ start: fx.start, end: fx.end, crop: g.crop, panel: g.panel });
-      overlays.push({
-        start: fx.start,
-        end: fx.end,
-        dataUrl: renderEffectPng({
-          tool: 'rect', color: fx.color,
-          x: g.panel.x / vw, y: g.panel.y / vh,
-          x2: (g.panel.x + g.panel.w) / vw, y2: (g.panel.y + g.panel.h) / vh
-        }, vw, vh)
-      });
+  const blurs = [];
+  fxDrawOrder(edit.effects || []).forEach(fx => {
+    const span = { start: fx.start, end: fx.end };
+    if (fx.tool === 'blur') {
+      const g = blurGeometry(fx, vw, vh);
+      if (g) blurs.push({ ...span, ...g });
+    } else if (fx.tool === 'zoom') {
+      zooms.push({ ...span, ...zoomGeometry(fx, vw, vh) });
+      overlays.push({ ...span, dataUrl: renderEffectPng(zoomFrame(fx, vw, vh), vw, vh) });
     } else {
-      overlays.push({ start: fx.start, end: fx.end, dataUrl: renderEffectPng(fx, vw, vh) });
+      overlays.push({ ...span, dataUrl: renderEffectPng(fx, vw, vh) });
     }
   });
   return {
@@ -2023,6 +2045,7 @@ function buildExportData(recPath, edit, dur, vw, vh) {
     trimEnd: edit.trimEnd ?? dur,
     overlays,
     zooms,
+    blurs,
     cuts: (edit.cuts || []).map(c => ({ start: c.start, end: c.end }))
   };
 }
@@ -2042,7 +2065,8 @@ function currentEdit() {
     trimStart: state.trimStart,
     trimEnd: state.trimEnd,
     cuts: state.cuts,
-    effects: state.effects
+    effects: state.effects,
+    images: usedFxImages(state.effects)
   };
 }
 
@@ -2062,6 +2086,7 @@ function flushEdit() {
 
 async function loadEdit(rec) {
   const saved = await window.tnextloom.readFileJson(editFilePath(rec.path));
+  if (saved) await loadFxImages(saved.images);
   if (!state.currentVideoFile || state.currentVideoFile.path !== rec.path) return;
   if (saved) {
     state.effects = saved.effects || [];
@@ -2087,6 +2112,7 @@ async function prepareClipForJoin(rec, index, total, onStep) {
   if (rec.name.endsWith('.webm')) await window.tnextloom.fixRecording(rec.path);
   const info = await window.tnextloom.mediaInfo(rec.path);
   if (!info.success || !(info.duration > 0)) throw new Error(`No se pudo leer ${rec.name}`);
+  await loadFxImages(edit.images);
   const data = buildExportData(rec.path, edit, info.duration, info.width, info.height);
   data.tempOutput = true;
   const res = await window.tnextloom.exportVideo(data);

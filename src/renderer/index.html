@@ -165,18 +165,29 @@
           <button class="btn-secondary" id="btn-goto-library">Ir a la biblioteca</button>
         </div>
         <div class="editor-layout hidden" id="editor-layout">
-          <div class="editor-video">
-            <video id="editor-video" controls playsinline></video>
-            <canvas id="annotation-canvas"></canvas>
+          <div class="editor-toolbar">
             <div class="annotation-tools">
-              <button class="tool-btn active" data-tool="select" title="Ver y mover (arrastra los efectos)">⬚ Mover</button>
+              <button class="tool-btn active" data-tool="select" title="Mover, agrandar y girar efectos (Esc)">⬚ Mover</button>
               <button class="tool-btn" data-tool="text" title="Texto: escribe abajo y haz clic en el vídeo">T Texto</button>
               <button class="tool-btn" data-tool="arrow" title="Flecha">↗ Flecha</button>
+              <button class="tool-btn" data-tool="line" title="Línea recta">╱ Línea</button>
               <button class="tool-btn" data-tool="rect" title="Resaltar con un cuadro">▭ Resaltar</button>
               <button class="tool-btn" data-tool="ellipse" title="Rodear con un círculo">◯ Círculo</button>
+              <button class="tool-btn" data-tool="marker" title="Marcador: subrayado semitransparente">▬ Marcador</button>
               <button class="tool-btn" data-tool="pen" title="Dibujo libre">✎ Dibujo</button>
-              <button class="tool-btn" data-tool="zoom" title="Lupa: amplía una zona en la esquina">🔍 Lupa</button>
+              <button class="tool-btn" data-tool="zoom" title="Lupa: amplía una zona">🔍 Lupa</button>
+              <button class="tool-btn" data-tool="step" title="Número de paso: 1, 2, 3…">① Paso</button>
+              <button class="tool-btn" data-tool="focus" title="Foco: oscurece todo menos una zona">◉ Foco</button>
+              <button class="tool-btn" data-tool="blur" title="Difuminar: tapa datos privados">▒ Difuminar</button>
+              <button class="tool-btn" data-tool="image" title="Imagen o logo (PNG o JPG)">🖼 Imagen</button>
+              <input type="file" id="effect-image-file" accept="image/png,image/jpeg,image/webp" hidden>
               <input type="color" id="annotation-color" value="#ff4757" title="Color">
+              <select id="annotation-width" title="Grosor de línea">
+                <option value="0.6">Grosor: fino</option>
+                <option value="1" selected>Grosor: normal</option>
+                <option value="1.8">Grosor: grueso</option>
+                <option value="3">Grosor: muy grueso</option>
+              </select>
               <select id="annotation-style" title="Estilo rápido para texto y dibujos">
                 <option value="">Estilo: a mano</option>
                 <option value="aviso">Aviso (rojo, grande)</option>
@@ -189,6 +200,10 @@
               <button class="tool-btn" id="btn-clear-annotations" title="Borrar todos los efectos">🗑</button>
             </div>
             <div class="tool-hint" id="tool-hint"></div>
+          </div>
+          <div class="editor-video">
+            <video id="editor-video" controls playsinline></video>
+            <canvas id="annotation-canvas"></canvas>
           </div>
 
           <div class="editor-timeline">
@@ -284,6 +299,7 @@
 
   <script src="vendor/mediapipe/vision_bundle.js"></script>
   <script src="bubble-bg.js"></script>
+  <script src="effects.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
