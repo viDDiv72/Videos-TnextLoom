@@ -778,7 +778,7 @@ ipcMain.handle('detect-silences', async (e, { filePath, noiseDb = -35, minSec = 
   }
 });
 
-ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trimEnd, overlays, zooms, blurs, cuts, tempOutput }) => {
+ipcMain.handle('export-video', async (e, { sourcePath, width, height, duration, trimStart, trimEnd, overlays, zooms, blurs, cuts, tempOutput }) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tnextloom-'));
   try {
     const start = Math.max(0, trimStart ?? 0);
@@ -834,6 +834,13 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
 
     let last = '[vcat]';
 
+    // Los efectos están calculados para el tamaño que se ve en el editor. Los vídeos
+    // importados pueden tener píxeles no cuadrados: se llevan antes a ese tamaño
+    if (width && height) {
+      chains.push(`${last}scale=${width}:${height},setsar=1[vsize]`);
+      last = '[vsize]';
+    }
+
     // Difuminados: van primero, para que la lupa tampoco enseñe lo que está tapado.
     // La zona se reduce a unos pocos puntos y se amplía: no se puede recuperar.
     (blurs || [])
@@ -875,7 +882,7 @@ ipcMain.handle('export-video', async (e, { sourcePath, duration, trimStart, trim
     });
 
     // Calidad de exportación: como máximo 1080p (se mantiene la proporción)
-    chains.push(`${last}scale=-2:'min(ih\\,1080)'[vout]`);
+    chains.push(`${last}scale=-2:'trunc(min(ih\\,1080)/2)*2'[vout]`);
 
     // Para unir: archivo temporal oculto (no aparece en la biblioteca y se borra al terminar la unión)
     const outPath = tempOutput
@@ -915,6 +922,19 @@ function parseDurationSec(info) {
   return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : 0;
 }
 
+// Tamaño con el que se ve un vídeo: los de móvil llevan un giro aparte y otros,
+// píxeles no cuadrados, así que no siempre coincide con el del archivo
+function displaySize(info) {
+  const m = /Video:[^\n]*?(\d{2,5})x(\d{2,5})(?: \[SAR (\d+):(\d+))?/.exec(info);
+  if (!m) return null;
+  let width = Number(m[1]);
+  let height = Number(m[2]);
+  if (m[3] && Number(m[3]) && Number(m[4])) width = Math.round(width * Number(m[3]) / Number(m[4]));
+  const turn = /rotation of (-?[\d.]+) degrees/.exec(info);
+  if (turn && Math.round(Math.abs(Number(turn[1])) / 90) % 2 === 1) [width, height] = [height, width];
+  return { width, height };
+}
+
 ipcMain.handle('join-recordings', async (e, paths) => {
   try {
     if (!Array.isArray(paths) || paths.length < 2) throw new Error('Selecciona al menos dos vídeos');
@@ -933,16 +953,16 @@ ipcMain.handle('join-recordings', async (e, paths) => {
     }
     const total = durations.reduce((a, b) => a + b, 0);
 
-    const size = /Video:[^\n]*?(\d{3,5})x(\d{3,5})/.exec(infos[0]);
-    const W = size ? Math.round(Number(size[1]) / 2) * 2 : 1280;
-    const H = size ? Math.round(Number(size[2]) / 2) * 2 : 720;
+    const size = displaySize(infos[0]);
+    const W = size ? Math.round(size.width / 2) * 2 : 1280;
+    const H = size ? Math.round(size.height / 2) * 2 : 720;
 
     const args = [];
     files.forEach(f => args.push('-i', f));
     const chains = [];
     const pieces = [];
     infos.forEach((info, i) => {
-      chains.push(`[${i}:v]scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
+      chains.push(`[${i}:v]scale=iw*sar:ih,setsar=1,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=30,format=yuv420p,setpts=PTS-STARTPTS[v${i}]`);
       if (/Audio:/.test(info)) {
         chains.push(`[${i}:a]aformat=sample_rates=48000:channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`);
       } else {
@@ -975,12 +995,12 @@ ipcMain.handle('join-recordings', async (e, paths) => {
 ipcMain.handle('media-info', async (e, filePath) => {
   try {
     const info = await probeInfo(filePath);
-    const size = /Video:[^\n]*?(\d{3,5})x(\d{3,5})/.exec(info);
+    const size = displaySize(info);
     return {
       success: true,
       duration: parseDurationSec(info),
-      width: size ? Number(size[1]) : 0,
-      height: size ? Number(size[2]) : 0
+      width: size ? size.width : 0,
+      height: size ? size.height : 0
     };
   } catch (err) {
     return { success: false, error: err.message };

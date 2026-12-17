@@ -146,6 +146,12 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Teleprompter sincronizado, tamaño de imágenes y vídeos importados** (Claude, 17/12/2026, pedido por el usuario). Sin publicar todavía (posterior a 1.4.7).
+  - Teleprompter: el texto se para y continúa con la grabación, se pause desde donde se pause (`rec-state`). Con la grabación en pausa, «Empezar» y la barra espaciadora no lo mueven. Al parar se cierra, como antes.
+  - Imágenes: las esquinas mantienen la proporción y los lados la estiran. En la lista: «Tamaño %», «Ajustar al vídeo» y «Llenar» (`setImageWidth`, `placeImage` en `effects.js`).
+  - Vídeos importados: el editor ya era el mismo. `export-video` recibe `width`/`height` (tamaño visto en el editor) y escala a él antes de los efectos, por los píxeles no cuadrados. `displaySize` en `main.js` tiene en cuenta el giro de los vídeos de móvil y los píxeles no cuadrados al unir. La altura exportada es siempre par.
+  - Probado en la app de Windows con un perfil aparte: MP4 vertical de móvil, MOV de píxeles no cuadrados, WebM y AVI importados, con efectos, exportados y unidos; teleprompter con captura simulada. Sin probar en Mac.
+
 - **Efectos editables, seis efectos nuevos y teleprompter automático** (Claude, 17/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.7).
   - `src/renderer/effects.js` (nuevo, se carga antes que `app.js`): geometría, dibujo, tiradores y arrastre de los efectos. Todos se mueven, agrandan y giran (`fx.rot`, radianes); flecha y línea se ajustan por sus extremos; **Difuminar no gira**. La lupa tiene zona (`x..y2`) y recuadro (`fx.panel`) independientes.
   - Nuevos: `line`, `marker`, `step`, `focus`, `blur`, `image`. Grosor en `fx.width`. Las imágenes van en `images` dentro de `.edit.json`, no en cada efecto.

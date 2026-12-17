@@ -14,7 +14,7 @@ const fxHasWidth = (fx) => ['rect', 'ellipse', 'arrow', 'line', 'pen', 'zoom'].i
 const fxHasColor = (fx) => !['blur', 'focus', 'image'].includes(fx.tool);
 const fxCanRotate = (fx) => fx.tool !== 'blur';
 // Estos efectos solo cambian de tamaño manteniendo la proporción
-const fxIsUniform = (fx, part) => ['text', 'step', 'image'].includes(fx.tool) || part === 'panel';
+const fxIsUniform = (fx, part) => ['text', 'step'].includes(fx.tool) || part === 'panel';
 // La lupa tiene dos partes: la zona que amplía y el recuadro donde se ve
 const fxParts = (fx) => (fx.tool === 'zoom' ? ['panel', 'source'] : ['main']);
 
@@ -530,7 +530,8 @@ function dragFx(d, p, w, h, k, shift) {
   const min = 12 * k;
   let nw = ob.w;
   let nh = ob.h;
-  if (fxIsUniform(fx, part) || (shift && hx && hy)) {
+  // Imagen: las esquinas mantienen la proporción y los lados la estiran
+  if (fxIsUniform(fx, part) || (hx && hy && (shift || fx.tool === 'image'))) {
     const gx = hx * (ob.w + hx * grab.x);
     const gy = hy * (ob.h + hy * grab.y);
     const s = (gx * hx * ob.w + gy * hy * ob.h) / (ob.w * ob.w + ob.h * ob.h);
@@ -560,6 +561,28 @@ function setFxAngle(fx, orig, delta, w, h) {
   const p1 = turn(orig.x, orig.y);
   const p2 = turn(orig.x2, orig.y2);
   Object.assign(fx, { x: p1.x, y: p1.y, x2: p2.x, y2: p2.y });
+}
+
+// Coloca una imagen centrada y recta, con su proporción original:
+// 'fit' entera dentro del vídeo, 'fill' cubriéndolo todo
+function placeImage(fx, mode, vw, vh) {
+  const im = fxImages[fx.imageId];
+  if (!im) return;
+  const ratios = [vw / im.img.naturalWidth, vh / im.img.naturalHeight];
+  const s = mode === 'fill' ? Math.max(...ratios) : Math.min(...ratios);
+  const w = im.img.naturalWidth * s / vw;
+  const h = im.img.naturalHeight * s / vh;
+  Object.assign(fx, { x: 0.5 - w / 2, y: 0.5 - h / 2, x2: 0.5 + w / 2, y2: 0.5 + h / 2, rot: 0 });
+}
+
+// Ancho de la imagen en % del vídeo, sin mover su centro ni deformarla
+function setImageWidth(fx, percent) {
+  const k = percent / 100 / Math.abs(fx.x2 - fx.x);
+  const cx = (fx.x + fx.x2) / 2;
+  const cy = (fx.y + fx.y2) / 2;
+  const w = Math.abs(fx.x2 - fx.x) * k / 2;
+  const h = Math.abs(fx.y2 - fx.y) * k / 2;
+  Object.assign(fx, { x: cx - w, y: cy - h, x2: cx + w, y2: cy + h });
 }
 
 // Ángulo actual en grados, para la lista de efectos

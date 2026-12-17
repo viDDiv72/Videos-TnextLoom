@@ -1707,6 +1707,35 @@ function renderEffects() {
       });
       style.append('Número ', num);
     }
+    if (fx.tool === 'image') {
+      const { videoWidth: vw, videoHeight: vh } = $('#editor-video');
+      const size = numberInput(0);
+      size.step = '5';
+      size.min = '1';
+      size.value = Math.round(Math.abs(fx.x2 - fx.x) * 100);
+      size.title = 'Ancho de la imagen respecto al vídeo';
+      size.addEventListener('change', () => {
+        const v = Number(size.value);
+        if (!Number.isFinite(v) || v < 1) return renderEffects();
+        snapshot();
+        setImageWidth(fx, Math.min(500, v));
+        renderEffects();
+      });
+      style.append('Tamaño ', size, '%');
+      [['fit', 'Ajustar al vídeo', 'La imagen entera, lo más grande posible'],
+        ['fill', 'Llenar', 'Cubre todo el vídeo']].forEach(([mode, label, title]) => {
+        const b = document.createElement('button');
+        b.className = 'effect-btn';
+        b.textContent = label;
+        b.title = title;
+        b.onclick = () => {
+          snapshot();
+          placeImage(fx, mode, vw || 16, vh || 9);
+          renderEffects();
+        };
+        style.append(b);
+      });
+    }
     if (fxHasWidth(fx)) {
       const width = document.createElement('select');
       FX_WIDTHS.forEach(([v, label]) => {
@@ -2040,6 +2069,8 @@ function buildExportData(recPath, edit, dur, vw, vh) {
   });
   return {
     sourcePath: recPath,
+    width: vw,
+    height: vh,
     duration: dur,
     trimStart: edit.trimStart ?? 0,
     trimEnd: edit.trimEnd ?? dur,

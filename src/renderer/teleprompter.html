@@ -15,6 +15,7 @@
       padding: 5px 10px; background: #1f2937; color: #e5e7eb; border: 1px solid #374151;
       border-radius: 6px; font-size: 12px; cursor: pointer;
     }
+    #toolbar button:disabled { opacity: 0.4; cursor: default; }
     #toolbar button:hover { border-color: #6366f1; }
     #toolbar button.on { background: #6366f1; border-color: #6366f1; }
     #toolbar button.rec { background: #b91c1c; border-color: #b91c1c; font-weight: 600; }
@@ -69,6 +70,7 @@
     let speed = START_SPEED;   // 1 (lento) ... 10 (rápido)
     let fontSize = 36;
     let scrolling = false;     // el texto empieza parado y arranca solo al empezar la grabación
+    let recPaused = false;     // la grabación está en pausa
     let last = performance.now();
     let carry = 0;             // píxeles acumulados fraccionarios
 
@@ -77,7 +79,8 @@
     }
 
     function setScrolling(value) {
-      scrolling = value;
+      // Con la grabación en pausa, el texto tampoco avanza
+      scrolling = value && !recPaused;
       btnPlay.textContent = scrolling ? 'Pausar' : 'Empezar';
       btnPlay.classList.toggle('on', scrolling);
     }
@@ -113,8 +116,11 @@
     btnRecPause.onclick = () => window.tnextloom.teleprompterCommand('pause');
     document.getElementById('btn-rec-stop').onclick = () => window.tnextloom.teleprompterCommand('stop');
 
-    // La ventana principal avisa si la grabación está en pausa
+    // El texto se para y continúa a la vez que la grabación
     window.tnextloom.onRecordingState((paused) => {
+      recPaused = paused;
+      setScrolling(!paused);
+      btnPlay.disabled = paused;
       btnRecPause.textContent = paused ? 'Continuar grabación' : 'Pausar grabación';
       btnRecPause.classList.toggle('on', paused);
     });
