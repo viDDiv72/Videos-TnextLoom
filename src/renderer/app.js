@@ -419,7 +419,130 @@ $('#camera-select').addEventListener('change', () => { if (state.mode === 'scree
 // ---------- Teleprompter text (se guarda entre sesiones) ----------
 const tpInput = $('#teleprompter-text');
 tpInput.value = localStorage.getItem(TP_KEY) || '';
-tpInput.addEventListener('input', () => localStorage.setItem(TP_KEY, tpInput.value));
+tpInput.addEventListener('input', () => {
+  localStorage.setItem(TP_KEY, tpInput.value);
+  showTpSettings();
+});
+
+// Velocidad: la misma que usa la ventana del teleprompter (tp-common.js)
+function showTpSettings() {
+  const s = loadTpSettings();
+  const words = countWords(tpInput.value);
+  const custom = $('#tp-speed option[value="custom"]');
+  custom.hidden = s.mode !== 'custom';
+  custom.textContent = `A medida (${s.wpm} palabras/min)`;
+  $('#tp-speed').value = s.mode;
+  $('#tp-duration').classList.toggle('hidden', s.mode !== 'dur');
+  if (document.activeElement !== $('#tp-minutes')) $('#tp-minutes').value = Math.floor(s.sec / 60);
+  if (document.activeElement !== $('#tp-seconds')) $('#tp-seconds').value = s.sec % 60;
+  const wpm = tpWpm(s, words);
+  let info = words ? `${words} palabras · dura ${formatClock(words / wpm * 60)}` : 'Escribe el texto para ver cuánto dura.';
+  if (words && wpm > 200) info += ' · habrá que leer muy rápido';
+  $('#tp-info').textContent = info;
+  $('#btn-tp-rehearse').disabled = !words;
+}
+$('#tp-speed').addEventListener('change', (e) => {
+  saveTpSettings({ mode: e.target.value });
+  showTpSettings();
+});
+['#tp-minutes', '#tp-seconds'].forEach(sel => $(sel).addEventListener('input', () => {
+  const sec = Math.round((Number($('#tp-minutes').value) || 0) * 60 + (Number($('#tp-seconds').value) || 0));
+  if (sec > 0) saveTpSettings({ sec });
+  showTpSettings();
+}));
+// Si se cambia la velocidad desde el teleprompter, aquí también se ve
+window.addEventListener('storage', (e) => { if (e.key === TP_SETTINGS_KEY) showTpSettings(); });
+
+// Ensayar: abre el teleprompter sin grabar
+$('#btn-tp-rehearse').addEventListener('click', () => {
+  window.tnextloom.rehearseTeleprompter({
+    text: tpInput.value,
+    position: getTpPosition(),
+    displayId: state.sourceDisplayId
+  });
+});
+
+// Guiones guardados con nombre
+const TP_SCRIPTS_KEY = 'tnl-tp-scripts';
+function loadScripts() {
+  try {
+    return JSON.parse(localStorage.getItem(TP_SCRIPTS_KEY)) || {};
+  } catch (err) {
+    return {};
+  }
+}
+function showScripts(selected = '') {
+  const select = $('#tp-scripts');
+  select.innerHTML = '';
+  const names = Object.keys(loadScripts()).sort((a, b) => a.localeCompare(b, 'es'));
+  [['', names.length ? 'Abrir un guion guardado…' : 'No hay guiones guardados'], ...names.map(n => [n, n])].forEach(([v, label]) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = label;
+    select.appendChild(o);
+  });
+  select.value = selected;
+  select.dataset.current = selected;
+  $('#btn-script-delete').disabled = !selected;
+}
+function closeScriptName() {
+  $('#tp-script-name-row').classList.add('hidden');
+}
+$('#tp-scripts').addEventListener('change', (e) => {
+  const name = e.target.value;
+  const scripts = loadScripts();
+  const current = tpInput.value.trim();
+  const saved = Object.values(scripts).some(t => t.trim() === current);
+  if (name && current && !saved && !confirm('El texto que tienes escrito no está guardado y se perderá. ¿Abrir el guion?')) {
+    e.target.value = e.target.dataset.current;
+    return;
+  }
+  if (name) {
+    tpInput.value = scripts[name];
+    localStorage.setItem(TP_KEY, tpInput.value);
+    showTpSettings();
+  }
+  closeScriptName();
+  showScripts(name);
+});
+$('#btn-script-save').addEventListener('click', () => {
+  if (!tpInput.value.trim()) {
+    alert('Escribe primero el texto.');
+    return;
+  }
+  $('#tp-script-name-row').classList.remove('hidden');
+  $('#tp-script-name').value = $('#tp-scripts').value;
+  $('#tp-script-name').focus();
+});
+function saveScript() {
+  const name = $('#tp-script-name').value.trim();
+  if (!name) {
+    $('#tp-script-name').focus();
+    return;
+  }
+  const scripts = loadScripts();
+  if (Object.hasOwn(scripts, name) && name !== $('#tp-scripts').value
+    && !confirm(`Ya hay un guion llamado «${name}». ¿Cambiarlo por este?`)) return;
+  scripts[name] = tpInput.value;
+  localStorage.setItem(TP_SCRIPTS_KEY, JSON.stringify(scripts));
+  closeScriptName();
+  showScripts(name);
+}
+$('#btn-script-ok').addEventListener('click', saveScript);
+$('#tp-script-name').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') saveScript();
+  else if (e.key === 'Escape') closeScriptName();
+});
+$('#btn-script-delete').addEventListener('click', () => {
+  const name = $('#tp-scripts').value;
+  if (!name || !confirm(`¿Borrar el guion «${name}»? El texto seguirá en la casilla.`)) return;
+  const scripts = loadScripts();
+  delete scripts[name];
+  localStorage.setItem(TP_SCRIPTS_KEY, JSON.stringify(scripts));
+  showScripts();
+});
+showScripts();
+showTpSettings();
 
 // Posición del teleprompter (arriba o abajo), se guarda entre sesiones
 function getTpPosition() {
@@ -1099,6 +1222,8 @@ function openEditor(recording) {
   state.currentVideoFile = recording;
   state.effects = [];
   history.stack = [];
+  history.redo = [];
+  updateHistoryButtons();
   state.comments = [];
   state.trimStart = null;
   state.trimEnd = null;
@@ -1119,6 +1244,7 @@ function openEditor(recording) {
   video.src = fileUrl(recording.path);
 
   setupEditorOnce();
+  clearTimelineMedia();
   renderEffects();
   loadEdit(recording);
   renderTimeline();
@@ -1142,6 +1268,7 @@ async function onVideoMetadata() {
     return;
   }
   renderTimeline();
+  if (rec && Number.isFinite(video.duration)) loadTimelineMedia(rec);
 }
 
 // ---------- Editor: dibujo y efectos ----------
@@ -1150,26 +1277,46 @@ function clamp01(v) {
 }
 
 // ---------- Editor: deshacer, lupa, arrastre y atajos ----------
-const history = { stack: [] };
+const history = { stack: [], redo: [] };
+
+function editorState() {
+  return JSON.stringify({
+    effects: state.effects, cuts: state.cuts, trimStart: state.trimStart, trimEnd: state.trimEnd
+  });
+}
+
+function updateHistoryButtons() {
+  $('#btn-undo').disabled = !history.stack.length;
+  $('#btn-redo').disabled = !history.redo.length;
+}
 
 // Guarda el estado de efectos, recorte y tramos borrados antes de cambiarlo, para poder deshacer
 function snapshot() {
-  history.stack.push(JSON.stringify({
-    effects: state.effects, cuts: state.cuts, trimStart: state.trimStart, trimEnd: state.trimEnd
-  }));
+  history.stack.push(editorState());
   if (history.stack.length > 50) history.stack.shift();
+  history.redo = []; // un cambio nuevo descarta lo que se podía rehacer
+  updateHistoryButtons();
 }
 
 function undo() {
-  const last = history.stack.pop();
+  restoreFrom(history.stack, history.redo);
+}
+
+function redo() {
+  restoreFrom(history.redo, history.stack);
+}
+
+// Recupera el último estado de una lista y guarda el actual en la otra
+function restoreFrom(from, to) {
+  const last = from.pop();
   if (!last) return;
+  to.push(editorState());
+  updateHistoryButtons();
   const data = JSON.parse(last);
   state.effects = data.effects;
   state.cuts = data.cuts;
-  if ('trimStart' in data) {
-    state.trimStart = data.trimStart;
-    state.trimEnd = data.trimEnd;
-  }
+  state.trimStart = data.trimStart;
+  state.trimEnd = data.trimEnd;
   if (editor.selectedId && !state.effects.some(f => f.id === editor.selectedId)) editor.selectedId = null;
   renderEffects();
   renderCuts();
@@ -1283,7 +1430,7 @@ function updateCursor() {
     } else if (cut) video.currentTime = cut.end;
   }
   if (!Number.isFinite(dur) || dur <= 0) return;
-  $('#timeline-cursor').style.left = (video.currentTime / dur * 100) + '%';
+  $('#timeline-cursor').style.left = pct(video.currentTime) + '%';
 }
 
 function startPreviewLoop() {
@@ -1528,16 +1675,20 @@ function setupEditorOnce() {
   canvas.addEventListener('mouseup', finishDrawing);
   canvas.addEventListener('mouseleave', finishDrawing);
 
-  // Clic en la línea de tiempo para ir a ese punto
-  $('#timeline-track').addEventListener('click', (e) => {
-    const dur = video.duration;
-    if (!Number.isFinite(dur)) return;
-    const r = $('#timeline-track').getBoundingClientRect();
-    video.currentTime = clamp01((e.clientX - r.left) / r.width) * dur;
-  });
+  setupTimeline();
+  setupTransport();
 
-  // Botones de la barra: deshacer
+  // Botones de la barra: deshacer, rehacer y atajos
   $('#btn-undo').addEventListener('click', undo);
+  $('#btn-redo').addEventListener('click', redo);
+  $('#btn-shortcuts').addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleShortcuts();
+  });
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#shortcuts-box')) toggleShortcuts(false);
+  });
+  $$('.side-tab').forEach(b => b.addEventListener('click', () => showSideTab(b.dataset.side)));
 
   // Pista de la herramienta activa
   updateToolHint();
@@ -1611,12 +1762,18 @@ function setupEditorOnce() {
     const key = e.key.toLowerCase();
     if ((e.ctrlKey || e.metaKey) && key === 'z') {
       e.preventDefault();
-      undo();
+      if (e.shiftKey) redo(); else undo();
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && key === 'y') {
+      e.preventDefault();
+      redo();
+      return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (e.key === ' ') {
       e.preventDefault();
-      if (video.paused) video.play(); else video.pause();
+      togglePlay();
     } else if (key === 'i') {
       $('#btn-mark-start').click();
     } else if (key === 'o') {
@@ -1628,7 +1785,10 @@ function setupEditorOnce() {
       video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + delta));
     } else if (e.key === 'Delete' && editor.selectedId) {
       deleteEffect(editor.selectedId);
+    } else if (e.key === '?') {
+      toggleShortcuts();
     } else if (e.key === 'Escape') {
+      toggleShortcuts(false);
       editor.drawing = null;
       setTool('select');
     }
@@ -1640,8 +1800,13 @@ function setupEditorOnce() {
 function renderEffects() {
   const list = $('#effects-list');
   list.innerHTML = '';
+  updateSideCounts();
+  highlightBar();
+  // Al elegir un efecto se abre su pestaña, con sus ajustes
+  if (editor.selectedId && editor.selectedId !== editor.shownId) showSideTab('effects');
+  editor.shownId = editor.selectedId;
   if (!state.effects.length) {
-    list.innerHTML = '<p class="hint">Aún no hay textos ni efectos.</p>';
+    list.innerHTML = '<p class="hint">Aún no hay efectos. Elige una herramienta de arriba y úsala sobre el vídeo.</p>';
     return;
   }
 
@@ -1654,13 +1819,29 @@ function renderEffects() {
     const name = document.createElement('span');
     name.className = 'effect-text';
     name.textContent = describeEffect(fx);
-    name.style.cursor = 'pointer';
-    name.onclick = () => selectEffect(fx.id);
+    const icon = document.createElement('span');
+    icon.className = 'effect-icon';
+    icon.innerHTML = `<svg class="ic"><use href="#ic-${fx.tool}"/></svg>`;
+    if (fxHasColor(fx)) icon.style.color = fx.color;
+    const when = document.createElement('span');
+    when.className = 'effect-when';
+    when.textContent = `${formatTime(fx.start)} – ${formatTime(fx.end)}`;
+    head.onclick = () => selectEffect(fx.id);
     const del = document.createElement('button');
     del.textContent = '✕';
     del.title = 'Borrar';
-    del.onclick = () => deleteEffect(fx.id);
-    head.append(name, del);
+    del.onclick = (e) => {
+      e.stopPropagation();
+      deleteEffect(fx.id);
+    };
+    head.append(icon, name, when, del);
+
+    // Solo el efecto elegido muestra sus ajustes
+    if (fx.id !== editor.selectedId) {
+      item.append(head);
+      list.appendChild(item);
+      return;
+    }
 
     // Tiempos: desde cuándo y hasta cuándo se ve
     const times = document.createElement('div');
@@ -1818,91 +1999,8 @@ function renderEffects() {
 
     item.append(head, times, style);
     list.appendChild(item);
+    item.scrollIntoView({ block: 'nearest' });
   });
-}
-
-// ---------- Editor: línea de tiempo ----------
-function pct(seconds) {
-  const dur = $('#editor-video').duration;
-  return Number.isFinite(dur) && dur > 0 ? (seconds / dur) * 100 : 0;
-}
-
-function updateTrimInfo() {
-  const dur = $('#editor-video').duration;
-  const zone = markedZone();
-  $('#btn-apply-trim').disabled = !zone;
-  $('#btn-remove-zone').disabled = !zone;
-  const hasTrim = state.trimStart !== null || state.trimEnd !== null;
-  $('#btn-trim-reset').classList.toggle('hidden', !hasTrim);
-  let text = 'Marca el inicio y el final de una zona.';
-  if (zone) {
-    text = `Zona marcada: ${formatTime(zone.start)} → ${formatTime(zone.end)}`;
-  } else if (hasTrim) {
-    text = `Vídeo recortado: ${formatTime(state.trimStart ?? 0)} → ${formatTime(state.trimEnd ?? dur)}`;
-  }
-  $('#trim-info').textContent = text;
-  $('#trim-info').title = text;
-}
-
-function renderTimeline() {
-  renderComments();
-  const video = $('#editor-video');
-  const dur = video.duration;
-  const track = $('#timeline-track');
-  track.querySelectorAll('.timeline-bar, .timeline-mark, .timeline-cut').forEach(n => n.remove());
-  $('#time-total').textContent = formatTime(dur);
-  updateTrimInfo();
-
-  if (!Number.isFinite(dur) || dur <= 0) return;
-
-  // Zona marcada (aún sin aplicar)
-  const mark = $('#timeline-trim');
-  const zone = markedZone();
-  mark.style.display = zone ? 'block' : 'none';
-  if (zone) {
-    mark.style.left = pct(zone.start) + '%';
-    mark.style.width = Math.max(0, pct(zone.end) - pct(zone.start)) + '%';
-  }
-
-  // Lo que no sale en el vídeo, en gris: fuera del recorte y los tramos borrados
-  const gone = [...state.cuts];
-  if (state.trimStart !== null) gone.push({ start: 0, end: state.trimStart, trim: true });
-  if (state.trimEnd !== null) gone.push({ start: state.trimEnd, end: dur, trim: true });
-  gone.forEach(c => {
-    const zone = document.createElement('div');
-    zone.className = 'timeline-cut';
-    zone.style.left = pct(c.start) + '%';
-    zone.style.width = Math.max(0.3, pct(c.end) - pct(c.start)) + '%';
-    zone.title = `${c.trim ? 'Recortado' : 'Tramo borrado'}: ${formatTime(c.start)} - ${formatTime(c.end)}`;
-    track.appendChild(zone);
-  });
-
-  // Textos y efectos como barras de color
-  state.effects.forEach(fx => {
-    const bar = document.createElement('div');
-    bar.className = 'timeline-bar';
-    bar.style.left = pct(fx.start) + '%';
-    bar.style.width = Math.max(0.4, pct(fx.end) - pct(fx.start)) + '%';
-    bar.style.background = fxHasColor(fx) ? fx.color : '#94a3b8';
-    bar.title = `${describeEffect(fx)} (${formatTime(fx.start)} - ${formatTime(fx.end)})`;
-    bar.onclick = (e) => { e.stopPropagation(); selectEffect(fx.id); };
-    track.appendChild(bar);
-  });
-
-  // Comentarios como puntos
-  state.comments.forEach(c => {
-    const mark = document.createElement('div');
-    mark.className = 'timeline-mark';
-    mark.style.left = pct(c.time) + '%';
-    mark.title = `${formatTime(c.time)} · ${c.text}`;
-    if (editedTime(c.time) === null) {
-      mark.classList.add('in-cut');
-      mark.title += ' (en un corte, no sale)';
-    }
-    track.appendChild(mark);
-  });
-
-  updateCursor();
 }
 
 // ---------- Editor: marcar, recortar y borrar tramos ----------
@@ -1978,10 +2076,11 @@ function addCut(start, end) {
 
 function renderCuts() {
   renderComments();
+  updateSideCounts();
   const list = $('#cuts-list');
   list.innerHTML = '';
   if (state.cuts.length === 0) {
-    list.innerHTML = '<p class="hint">No hay tramos borrados.</p>';
+    list.innerHTML = '<p class="hint">No has borrado ningún tramo.</p>';
   }
   $('#btn-clear-cuts').classList.toggle('hidden', state.cuts.length < 2);
   state.cuts.forEach((c, i) => {
@@ -2244,6 +2343,7 @@ $('#annotation-style').addEventListener('change', (e) => {
 function renderComments() {
   const list = $('#comments-list');
   list.innerHTML = '';
+  updateSideCounts();
   state.comments
     .sort((a, b) => a.time - b.time)
     .forEach(c => {

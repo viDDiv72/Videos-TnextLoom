@@ -63,6 +63,8 @@ App de escritorio para **Windows** (y macOS como objetivo de build) hecha con **
 | `src/main.js` | Proceso principal: ventanas, overlay, IPC y archivos de grabaciones |
 | `src/preload.js` | `contextBridge`: expone `window.tnextloom` al renderer |
 | `src/renderer/effects.js` | Efectos del editor: geometría, dibujo y tiradores |
+| `src/renderer/timeline.js` | Línea de tiempo del editor (miniaturas, onda, arrastres), reproducción y pestañas del panel derecho |
+| `src/renderer/tp-common.js` | Ajustes del teleprompter que comparten `app.js` y `teleprompter.html` |
 | `src/renderer/app.js` | Lógica de la interfaz (~680 líneas): grabar, biblioteca, editor, comentarios, ajustes |
 | `src/renderer/index.html` | Pestañas: Grabar, Biblioteca, Editor, Ajustes |
 | `src/renderer/overlay.html` | Ventana de la burbuja de cámara (redonda, arrastrable) |
@@ -145,6 +147,16 @@ npm run build:win  # instalador NSIS en dist/
 ---
 
 ## 7. Historial (lo último arriba)
+
+- **Editor más visual y teleprompter más cómodo** (Claude, 19/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.9).
+  - Línea de tiempo (`src/renderer/timeline.js`, nuevo, se carga antes que `app.js`): miniaturas (`buildThumbs`, con un `<video>` aparte) y onda de sonido (`audio-peaks` en `main.js`, con FFmpeg; `null` si no hay sonido).
+  - Los efectos se arrastran y se estiran por los bordes; los que coinciden van en filas distintas (`effectLanes`). Los tiradores amarillos recortan el principio y el final (`trimStart`/`trimEnd`). El formato de `.edit.json` no cambia.
+  - Una sola barra de reproducción: el vídeo ya no usa `controls`. Play, volumen, pantalla completa, deshacer, **rehacer** (Ctrl+Y o Ctrl+Mayús+Z) y «?» con los atajos.
+  - Panel derecho con pestañas (Efectos, Tramos borrados, Comentarios). Solo el efecto elegido muestra sus ajustes.
+  - Teleprompter: línea actual resaltada, tiempo que queda, barra de progreso, rueda del ratón y clic en una línea. Velocidad en palabras por minuto (lenta 120, normal 150, rápida 180) o «Que dure…». Velocidad y letra se recuerdan (`tnl-tp-settings`).
+  - «Ensayar» abre la misma ventana sin grabar (`teleprompter-rehearse`, `?ensayo=1`); se cierra sola al empezar a grabar. Guiones con nombre en `localStorage` (`tnl-tp-scripts`).
+  - La burbuja de la cara no se toca: el usuario prefiere dejarla como está por ahora.
+  - Probado en la app de Windows (código fuente) con ratón y teclas: arrastres, recorte, deshacer/rehacer, exportación, vídeo sin sonido, ventanas estrechas, ensayo, guiones y grabación simulada. Sin probar: grabación real, instalador y Mac.
 
 - **Editor: barra de efectos con iconos** (Claude, 19/12/2026, pedido y aprobado por el usuario). Publicado en la 1.4.9.
   - Iconos SVG de línea dibujados a mano, sin dependencias: un sprite de `<symbol id="ic-…">` al principio de `index.html`. Cada botón lleva un icono encima del nombre y una explicación al pasar el ratón.

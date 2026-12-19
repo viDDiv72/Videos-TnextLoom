@@ -8,10 +8,10 @@
     html, body { height: 100%; background: #000; color: #fff; font-family: 'Segoe UI', system-ui, sans-serif; overflow: hidden; }
     #app { display: flex; flex-direction: column; height: 100%; }
     #toolbar {
-      display: flex; align-items: center; gap: 6px; padding: 6px 8px;
-      background: #111827; border-bottom: 1px solid #374151; flex-wrap: wrap;
+      display: flex; align-items: center; gap: 6px; padding: 6px 10px;
+      background: #111827; flex-wrap: wrap; font-size: 12px;
     }
-    #toolbar button {
+    #toolbar button, #toolbar select {
       padding: 5px 10px; background: #1f2937; color: #e5e7eb; border: 1px solid #374151;
       border-radius: 6px; font-size: 12px; cursor: pointer;
     }
@@ -21,100 +21,237 @@
     #toolbar button.rec { background: #b91c1c; border-color: #b91c1c; font-weight: 600; }
     #toolbar button.rec:hover { background: #dc2626; }
     #toolbar .sep { width: 1px; height: 22px; background: #374151; margin: 0 4px; }
-    #info { margin-left: auto; font-size: 11px; color: #9ca3af; }
-    #viewport { flex: 1; overflow: hidden; position: relative; }
+    .hidden { display: none !important; }
+    #left { margin-left: auto; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    #progress { height: 3px; background: #1f2937; flex: none; }
+    #progress div { height: 100%; width: 0; background: #6366f1; }
+    #viewport { flex: 1; min-height: 0; overflow: hidden; position: relative; }
     #text {
-      position: absolute; left: 50%; top: 0; transform: translateX(-50%);
-      width: min(1100px, 92%);
-      padding: 30vh 24px 60vh 24px;
-      font-size: 36px; line-height: 1.5; text-align: center; white-space: pre-wrap;
+      position: absolute; left: 50%; top: 0; width: min(1100px, 88%); margin-left: calc(min(1100px, 88%) / -2);
+      line-height: 1.5; text-align: center; will-change: transform;
     }
-    #empty { display: none; padding: 40px; color: #9ca3af; text-align: center; font-size: 16px; }
-    /* Línea de lectura */
-    #viewport::before {
-      content: ''; position: absolute; left: 0; right: 0; top: 40%;
-      border-top: 1px dashed rgba(99,102,241,0.5); pointer-events: none;
-    }
+    .line { color: #6b7280; cursor: pointer; min-height: 0.5em; transition: color 0.2s; }
+    .line.done { color: #374151; }
+    .line.now { color: #fff; }
+    #empty { padding: 40px; color: #9ca3af; text-align: center; font-size: 16px; }
+    /* Flechas que señalan la línea que toca leer */
+    .arrow { position: absolute; border: 9px solid transparent; transform: translateY(-50%); pointer-events: none; }
+    #arrow-l { left: 1.5%; border-left-color: #6366f1; }
+    #arrow-r { right: 1.5%; border-right-color: #6366f1; }
   </style>
 </head>
 <body>
   <div id="app">
     <div id="toolbar">
       <button id="btn-play" class="on" title="Espacio">Empezar</button>
-      <button id="btn-slower" title="Más lento">−</button>
-      <span id="speed-label" style="font-size:12px">Velocidad 2</span>
-      <button id="btn-faster" title="Más rápido">+</button>
+      <button id="btn-top" title="Volver al principio del texto">Inicio</button>
+      <span class="sep"></span>
+      <select id="speed" title="Velocidad del texto">
+        <option value="lenta">Lenta</option>
+        <option value="normal">Normal</option>
+        <option value="rapida">Rápida</option>
+        <option value="dur" hidden></option>
+        <option value="custom" hidden></option>
+      </select>
+      <button id="btn-slower" title="Un poco más lento">−</button>
+      <button id="btn-faster" title="Un poco más rápido">+</button>
+      <span class="sep"></span>
       <button id="btn-smaller" title="Letra más pequeña">A−</button>
       <button id="btn-bigger" title="Letra más grande">A+</button>
-      <button id="btn-top" title="Volver al inicio">Inicio</button>
       <span class="sep"></span>
       <button id="btn-rec-pause" title="Pausar o continuar la grabación">Pausar grabación</button>
       <button id="btn-rec-stop" class="rec" title="Parar y guardar la grabación">Parar grabación</button>
-      <span id="info">Espacio: empezar / pausar el texto</span>
+      <button id="btn-close" class="hidden" title="Esc">Cerrar ensayo</button>
+      <span id="left" title="Tiempo que queda de texto"></span>
     </div>
-    <div id="viewport">
+    <div id="progress"><div></div></div>
+    <div id="viewport" title="Rueda del ratón: avanzar o retroceder. Clic en una línea: ir a ella">
       <div id="text"></div>
-      <div id="empty">No hay texto para el teleprompter. Escríbelo en la pestaña Grabar.</div>
+      <div class="arrow" id="arrow-l"></div>
+      <div class="arrow" id="arrow-r"></div>
+      <div id="empty" class="hidden">No hay texto para el teleprompter. Escríbelo en la pestaña Grabar.</div>
     </div>
   </div>
 
+  <script src="tp-common.js"></script>
   <script>
-    const viewport = document.getElementById('viewport');
-    const textEl = document.getElementById('text');
-    const emptyEl = document.getElementById('empty');
-    const btnPlay = document.getElementById('btn-play');
-    const btnRecPause = document.getElementById('btn-rec-pause');
-    const speedLabel = document.getElementById('speed-label');
+    const $ = (id) => document.getElementById(id);
+    const viewport = $('viewport');
+    const textEl = $('text');
+    const btnPlay = $('btn-play');
+    const btnRecPause = $('btn-rec-pause');
+    const rehearsal = new URLSearchParams(location.search).has('ensayo');
+    const READ_AT = 0.42;      // altura de la línea de lectura dentro de la ventana
 
-    const START_SPEED = 2;  // siempre empieza a velocidad 2
-    let speed = START_SPEED;   // 1 (lento) ... 10 (rápido)
-    let fontSize = 36;
+    let script = '';
+    let words = 0;
+    let settings = loadTpSettings();
+    let lines = [];            // { el, first, words, top, bottom }
+    let pos = 0;               // píxeles avanzados desde el principio
+    let distance = 0;          // píxeles de principio a fin
+    let nowIndex = -1;
     let scrolling = false;     // el texto empieza parado y arranca solo al empezar la grabación
     let recPaused = false;     // la grabación está en pausa
     let last = performance.now();
-    let carry = 0;             // píxeles acumulados fraccionarios
 
-    function applyFont() {
-      textEl.style.fontSize = fontSize + 'px';
-    }
+    const atEnd = () => distance > 0 && pos >= distance - 0.5;
+    const totalSeconds = () => words / tpWpm(settings, words) * 60;
 
     function setScrolling(value) {
       // Con la grabación en pausa, el texto tampoco avanza
-      scrolling = value && !recPaused;
-      btnPlay.textContent = scrolling ? 'Pausar' : 'Empezar';
+      scrolling = value && !recPaused && words > 0 && !atEnd();
+      btnPlay.textContent = scrolling ? 'Pausar texto' : atEnd() ? 'Volver a empezar' : pos > 0 ? 'Seguir' : 'Empezar';
       btnPlay.classList.toggle('on', scrolling);
     }
 
-    function setSpeed(value) {
-      speed = Math.min(10, Math.max(1, value));
-      speedLabel.textContent = 'Velocidad ' + speed;
+    function togglePlay() {
+      if (recPaused) return;
+      if (atEnd()) moveTo(0);
+      setScrolling(!scrolling);
+    }
+
+    // Reparte el texto en las líneas que caben con la letra actual
+    function layout() {
+      const word = lines[nowIndex] ? lines[nowIndex].first : 0;
+      textEl.style.fontSize = settings.font + 'px';
+      textEl.innerHTML = '';
+      const rows = [];
+      let count = 0;
+      script.split('\n').forEach(par => {
+        const parts = par.match(/\S+/g);
+        if (!parts) {
+          rows.push({ text: '', first: count, words: 0 });
+          return;
+        }
+        const div = document.createElement('div');
+        parts.forEach(w => {
+          const span = document.createElement('span');
+          span.textContent = w;
+          div.append(span, ' ');
+        });
+        textEl.appendChild(div);
+        let top = null;
+        [...div.children].forEach(span => {
+          if (span.offsetTop !== top) {
+            top = span.offsetTop;
+            rows.push({ text: '', first: count, words: 0 });
+          }
+          const row = rows[rows.length - 1];
+          row.text += (row.text ? ' ' : '') + span.textContent;
+          row.words++;
+          count++;
+        });
+      });
+      textEl.innerHTML = '';
+      lines = rows.map(row => {
+        const el = document.createElement('div');
+        el.className = 'line';
+        el.textContent = row.text;
+        textEl.appendChild(el);
+        return { ...row, el };
+      });
+      lines.forEach((l, i) => {
+        l.top = l.el.offsetTop;
+        l.bottom = l.top + l.el.offsetHeight;
+        l.el.onclick = () => moveTo(middle(l) - middle(lines[0]));
+      });
+      distance = lines.length ? lines[lines.length - 1].bottom - middle(lines[0]) : 0;
+      nowIndex = -1;
+      // Al cambiar la letra se sigue por la misma palabra
+      const same = word && lines.find(l => l.words && word < l.first + l.words);
+      moveTo(same ? middle(same) - middle(lines[0]) : pos > 0 && !word ? 0 : pos);
+      ['arrow-l', 'arrow-r'].forEach(id => { $(id).style.top = READ_AT * 100 + '%'; });
+    }
+
+    function middle(line) {
+      return (line.top + line.bottom) / 2;
+    }
+
+    function moveTo(value) {
+      pos = Math.min(distance, Math.max(0, value));
+      draw();
+      if (!scrolling) setScrolling(false); // actualiza el texto del botón
+    }
+
+    function draw() {
+      if (!lines.length) return;
+      const y = middle(lines[0]) + pos;
+      textEl.style.transform = `translateY(${viewport.clientHeight * READ_AT - y}px)`;
+      let i = lines.findIndex(l => y < l.bottom);
+      if (i < 0) i = lines.length - 1;
+      while (i < lines.length - 1 && !lines[i].words) i++; // las líneas vacías no se leen
+      if (i !== nowIndex) {
+        nowIndex = i;
+        lines.forEach((l, n) => {
+          l.el.classList.toggle('now', n === i);
+          l.el.classList.toggle('done', n < i);
+        });
+      }
+      const part = distance ? pos / distance : 0;
+      $('progress').firstElementChild.style.width = part * 100 + '%';
+      $('left').textContent = !words ? '' : atEnd() ? 'Fin del texto' : 'Quedan ' + formatClock((1 - part) * totalSeconds());
     }
 
     function step(now) {
-      const dt = (now - last) / 1000;
+      const dt = Math.min(1, (now - last) / 1000);
       last = now;
       if (scrolling) {
-        // Velocidad 1 = ~12 px/s, velocidad 10 = ~120 px/s
-        carry += dt * speed * 12;
-        const whole = Math.floor(carry);
-        if (whole > 0) {
-          viewport.scrollTop += whole;
-          carry -= whole;
-        }
+        pos = Math.min(distance, pos + dt * distance / totalSeconds());
+        draw();
+        if (atEnd()) setScrolling(false);
       }
       requestAnimationFrame(step);
     }
 
-    btnPlay.onclick = () => setScrolling(!scrolling);
-    document.getElementById('btn-faster').onclick = () => setSpeed(speed + 1);
-    document.getElementById('btn-slower').onclick = () => setSpeed(speed - 1);
-    document.getElementById('btn-bigger').onclick = () => { fontSize = Math.min(96, fontSize + 4); applyFont(); };
-    document.getElementById('btn-smaller').onclick = () => { fontSize = Math.max(16, fontSize - 4); applyFont(); };
-    document.getElementById('btn-top').onclick = () => { viewport.scrollTop = 0; carry = 0; };
+    function showSpeed() {
+      const sel = $('speed');
+      sel.querySelector('[value="custom"]').textContent = `${settings.wpm} palabras/min`;
+      sel.querySelector('[value="custom"]').hidden = settings.mode !== 'custom';
+      sel.querySelector('[value="dur"]').textContent = `Dura ${formatClock(settings.sec)}`;
+      sel.querySelector('[value="dur"]').hidden = settings.mode !== 'dur';
+      sel.value = settings.mode;
+      draw();
+    }
+
+    function change(values) {
+      settings = { ...settings, ...values };
+      saveTpSettings(values);
+      showSpeed();
+    }
+
+    function nudgeSpeed(delta) {
+      const wpm = Math.round(tpWpm(settings, words) / 10) * 10 + delta;
+      change({ mode: 'custom', wpm: Math.min(400, Math.max(40, wpm)) });
+    }
+
+    function setFont(delta) {
+      change({ font: Math.min(96, Math.max(16, settings.font + delta)) });
+      layout();
+    }
+
+    btnPlay.onclick = togglePlay;
+    $('btn-top').onclick = () => moveTo(0);
+    $('speed').onchange = (e) => {
+      change({ mode: e.target.value });
+      e.target.blur();
+    };
+    $('btn-faster').onclick = () => nudgeSpeed(10);
+    $('btn-slower').onclick = () => nudgeSpeed(-10);
+    $('btn-bigger').onclick = () => setFont(4);
+    $('btn-smaller').onclick = () => setFont(-4);
+
+    viewport.addEventListener('wheel', (e) => moveTo(pos + e.deltaY * 0.5), { passive: true });
+    window.addEventListener('resize', layout);
 
     // Controles de la grabación: se envían a la ventana principal
     btnRecPause.onclick = () => window.tnextloom.teleprompterCommand('pause');
-    document.getElementById('btn-rec-stop').onclick = () => window.tnextloom.teleprompterCommand('stop');
+    $('btn-rec-stop').onclick = () => window.tnextloom.teleprompterCommand('stop');
+    $('btn-close').onclick = () => window.tnextloom.closeRehearsal();
+    if (rehearsal) {
+      btnRecPause.classList.add('hidden');
+      $('btn-rec-stop').classList.add('hidden');
+      $('btn-close').classList.remove('hidden');
+    }
 
     // El texto se para y continúa a la vez que la grabación
     window.tnextloom.onRecordingState((paused) => {
@@ -125,30 +262,37 @@
       btnRecPause.classList.toggle('on', paused);
     });
 
-    // Arranca solo cuando empieza la grabación, después de la cuenta atrás
-    window.tnextloom.onTeleprompterPlay(() => setScrolling(true));
-
-    // Barra espaciadora para empezar o pausar el texto
+    // Espacio: empezar o pausar. Flechas: una línea atrás o adelante. Esc: cerrar el ensayo
     document.addEventListener('keydown', (e) => {
       if (e.code === 'Space') {
         e.preventDefault();
-        setScrolling(!scrolling);
+        togglePlay();
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const to = lines[nowIndex + (e.key === 'ArrowDown' ? 1 : -1)];
+        if (to) moveTo(middle(to) - middle(lines[0]));
+      } else if (e.key === 'Escape' && rehearsal) {
+        window.tnextloom.closeRehearsal();
       }
     });
 
+    // Arranca solo cuando empieza la grabación. El aviso puede llegar antes que el texto
+    let playAsked = false;
+    window.tnextloom.onTeleprompterPlay(() => {
+      playAsked = true;
+      setScrolling(true);
+    });
+
     async function loadScript() {
-      const text = await window.tnextloom.getTeleprompterScript();
-      if (!text || !text.trim()) {
-        textEl.style.display = 'none';
-        emptyEl.style.display = 'block';
-        return;
-      }
-      textEl.textContent = text;
-      applyFont();
+      script = (await window.tnextloom.getTeleprompterScript() || '').trim();
+      words = countWords(script);
+      $('empty').classList.toggle('hidden', words > 0);
+      document.querySelectorAll('.arrow').forEach(a => a.classList.toggle('hidden', !words));
+      layout();
+      showSpeed();
+      setScrolling(playAsked);
     }
 
-    setSpeed(START_SPEED);
-    setScrolling(false);
     loadScript();
     requestAnimationFrame(step);
   </script>

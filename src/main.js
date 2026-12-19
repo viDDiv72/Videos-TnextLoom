@@ -290,13 +290,14 @@ function closeTeleprompter() {
   teleprompterWindow = null;
 }
 
-function createTeleprompterWindow(displayId) {
+// ensayo: sin grabar, para practicar el texto
+function createTeleprompterWindow(displayId, ensayo = false) {
   closeTeleprompter();
 
   const display = findDisplay(displayId);
   const height = TELEPROMPTER_STRIP_DIP;
 
-  teleprompterWindow = new BrowserWindow({
+  const win = new BrowserWindow({
     x: display.bounds.x,
     y: teleprompterPosition === 'top' ? display.bounds.y : display.bounds.y + display.bounds.height - height,
     width: display.bounds.width,
@@ -316,14 +317,16 @@ function createTeleprompterWindow(displayId) {
     }
   });
 
-  teleprompterWindow.setAlwaysOnTop(true, 'screen-saver');
-  teleprompterWindow.setMenuBarVisibility(false);
-  teleprompterWindow.on('closed', () => { teleprompterWindow = null; });
+  teleprompterWindow = win;
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.setMenuBarVisibility(false);
+  // La anterior puede terminar de cerrarse cuando ya hay otra abierta
+  win.on('closed', () => { if (teleprompterWindow === win) teleprompterWindow = null; });
   // Sin cuenta atrás, la grabación puede empezar antes de que la ventana cargue
-  teleprompterWindow.webContents.on('did-finish-load', () => {
-    if (teleprompterRunning) sendTeleprompterPlay();
+  win.webContents.on('did-finish-load', () => {
+    if (teleprompterRunning && !ensayo) sendTeleprompterPlay();
   });
-  teleprompterWindow.loadFile(path.join(__dirname, 'renderer', 'teleprompter.html'));
+  win.loadFile(path.join(__dirname, 'renderer', 'teleprompter.html'), ensayo ? { query: { ensayo: '1' } } : undefined);
 }
 
 // ---------- FFmpeg ----------
@@ -986,6 +989,36 @@ ipcMain.handle('join-recordings', async (e, paths) => {
   }
 });
 
+// Volumen del audio a lo largo del vídeo, de 0 a 1, para dibujar la onda.
+// Devuelve null si el vídeo no tiene sonido.
+let peaksProc = null;
+ipcMain.handle('audio-peaks', (e, { filePath, duration }) => new Promise((resolve) => {
+  if (peaksProc) peaksProc.kill(); // se ha abierto otro vídeo
+  const rate = 8000;
+  const peaks = new Array(1200).fill(0);
+  const perPeak = Math.max(1, duration * rate / peaks.length);
+  let count = 0;
+  let rest = Buffer.alloc(0);
+  const proc = spawn(ffmpegPath, ['-v', 'error', '-nostdin', '-i', filePath, '-vn', '-ac', '1', '-ar', String(rate),
+    '-f', 's16le', 'pipe:1'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  peaksProc = proc;
+  proc.stdout.on('data', (chunk) => {
+    const data = rest.length ? Buffer.concat([rest, chunk]) : chunk;
+    const even = data.length - (data.length % 2);
+    for (let i = 0; i < even; i += 2) {
+      const at = Math.min(peaks.length - 1, Math.floor(count++ / perPeak));
+      const v = Math.abs(data.readInt16LE(i)) / 32768;
+      if (v > peaks[at]) peaks[at] = v;
+    }
+    rest = data.subarray(even);
+  });
+  proc.on('error', () => resolve(null));
+  proc.on('close', () => {
+    if (peaksProc === proc) peaksProc = null;
+    resolve(count ? peaks : null);
+  });
+}));
+
 // Duración y tamaño de un vídeo (para unir vídeos con ediciones)
 ipcMain.handle('media-info', async (e, filePath) => {
   try {
@@ -1135,6 +1168,7 @@ ipcMain.on('recording-started', (e, opts = {}) => {
   teleprompterOn = !!opts.teleprompter;
   teleprompterPosition = opts.teleprompterPosition === 'top' ? 'top' : 'bottom';
   closeBubble(); // cierra la prueba de burbuja si estaba abierta
+  closeTeleprompter(); // y el ensayo del teleprompter
 
   if (teleprompterOn) {
     teleprompterScript = opts.teleprompterText || '';
@@ -1199,6 +1233,17 @@ ipcMain.on('set-bubble-offset', (e, { displayId, x, y }) => {
 // Botones del teleprompter: pausar y parar la grabación
 ipcMain.on('teleprompter-command', (e, action) => {
   if (action === 'pause' || action === 'stop') sendShortcut(action);
+});
+
+// Ensayar el texto sin grabar
+ipcMain.on('teleprompter-rehearse', (e, { text, position, displayId }) => {
+  if (recordingActive) return;
+  teleprompterScript = text || '';
+  teleprompterPosition = position === 'top' ? 'top' : 'bottom';
+  createTeleprompterWindow(displayId, true);
+});
+ipcMain.on('teleprompter-rehearse-close', () => {
+  if (!recordingActive) closeTeleprompter();
 });
 
 // La grabación acaba de empezar (tras la cuenta atrás): arranca el texto
