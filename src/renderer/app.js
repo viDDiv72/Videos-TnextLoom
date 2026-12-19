@@ -1205,9 +1205,13 @@ const TOOL_HINTS = {
   image: 'Imagen: elige un PNG, un JPG o un GIF animado.'
 };
 
+// Muestra solo las opciones que sirven para la herramienta elegida
 function updateToolHint() {
   const hint = $('#tool-hint');
   if (hint) hint.textContent = TOOL_HINTS[editor.tool] || '';
+  $$('.tool-options .opt').forEach(opt => {
+    opt.classList.toggle('hidden', !opt.dataset.for.split(' ').includes(editor.tool));
+  });
 }
 
 function numberInput(v) {
@@ -1437,6 +1441,7 @@ function setupEditorOnce() {
       canvas.style.pointerEvents = editor.tool === 'select' ? 'none' : 'auto';
       updateToolHint();
       if (editor.tool === 'image') $('#effect-image-file').click();
+      if (editor.tool === 'text') $('#text-content').focus();
     });
   });
 

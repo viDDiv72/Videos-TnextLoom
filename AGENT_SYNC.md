@@ -146,6 +146,12 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Editor: barra de efectos con iconos** (Claude, 19/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.8).
+  - Iconos SVG de línea dibujados a mano, sin dependencias: un sprite de `<symbol id="ic-…">` al principio de `index.html`. Cada botón lleva un icono encima del nombre y una explicación al pasar el ratón.
+  - Grupos separados: Mover | Anotar (Texto, Flecha, Línea, Resaltar, Círculo, Marcador, Dibujo, Paso) | Destacar (Lupa, Foco, Difuminar) | Imagen.
+  - Segunda fila (`.tool-options`): solo aparecen las opciones de la herramienta elegida, según el atributo `data-for` de cada `.opt` (`updateToolHint` en `app.js`). Mover no muestra ninguna. Al elegir Texto se pone el cursor en su casilla. «Borrar todo» va a la derecha de esa fila.
+  - Probado en la app de Windows: opciones de cada herramienta, poner texto y flecha, y capturas a 1323, 1100 y 820 px de ancho.
+
 - **Editor: recorte más sencillo y sin «Quitar silencios»** (Claude, 19/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.8).
   - Abajo quedan «Marcar inicio» y «Marcar fin» (teclas I y O) para elegir una zona (`state.markStart`/`markEnd`, sin guardar). «Recortar» deja solo esa zona (`trimStart`/`trimEnd`) y «Borrar tramo» la quita (se guarda en `cuts`, como antes). «Ver vídeo entero» deshace el recorte.
   - El editor reproduce ya como quedará: salta a `trimStart`, se para en `trimEnd` y salta los tramos borrados. En la línea de tiempo, en morado lo marcado y en gris lo que no sale.
