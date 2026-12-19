@@ -27,7 +27,8 @@ const state = {
   trimStart: null,
   trimEnd: null,
   cuts: [],             // tramos quitados del medio: { start, end } en segundos del vídeo original
-  cutStart: null,       // inicio de un corte pendiente de marcar el fin
+  markStart: null,      // zona marcada en la línea de tiempo (aún sin aplicar)
+  markEnd: null,
   comments: [],
   devices: { cameras: [], mics: [] },
   fixAttempted: false,
@@ -1102,7 +1103,7 @@ function openEditor(recording) {
   state.trimStart = null;
   state.trimEnd = null;
   state.cuts = [];
-  state.cutStart = null;
+  clearMarks();
   renderCuts();
   state.fixAttempted = false;
   editor.drawing = null;
@@ -1151,9 +1152,11 @@ function clamp01(v) {
 // ---------- Editor: deshacer, lupa, arrastre y atajos ----------
 const history = { stack: [] };
 
-// Guarda el estado de efectos y cortes antes de cambiarlo, para poder deshacer
+// Guarda el estado de efectos, recorte y tramos borrados antes de cambiarlo, para poder deshacer
 function snapshot() {
-  history.stack.push(JSON.stringify({ effects: state.effects, cuts: state.cuts }));
+  history.stack.push(JSON.stringify({
+    effects: state.effects, cuts: state.cuts, trimStart: state.trimStart, trimEnd: state.trimEnd
+  }));
   if (history.stack.length > 50) history.stack.shift();
 }
 
@@ -1163,6 +1166,10 @@ function undo() {
   const data = JSON.parse(last);
   state.effects = data.effects;
   state.cuts = data.cuts;
+  if ('trimStart' in data) {
+    state.trimStart = data.trimStart;
+    state.trimEnd = data.trimEnd;
+  }
   if (editor.selectedId && !state.effects.some(f => f.id === editor.selectedId)) editor.selectedId = null;
   renderEffects();
   renderCuts();
@@ -1259,10 +1266,17 @@ function updateCursor() {
   const video = $('#editor-video');
   const dur = video.duration;
   $('#time-current').textContent = formatTime(video.currentTime);
-  // Al reproducir se salta cada corte, como quedará en el vídeo exportado
+  // Al reproducir se ve como quedará el vídeo exportado: sin lo recortado
+  // ni los tramos borrados
   if (!video.paused) {
+    const start = state.trimStart ?? 0;
+    const end = state.trimEnd ?? Infinity;
     const cut = state.cuts.find(c => video.currentTime >= c.start && video.currentTime < c.end);
-    if (cut) video.currentTime = cut.end;
+    if (video.currentTime < start - 0.05) video.currentTime = start;
+    else if (video.currentTime >= end) {
+      video.pause();
+      video.currentTime = end;
+    } else if (cut) video.currentTime = cut.end;
   }
   if (!Number.isFinite(dur) || dur <= 0) return;
   $('#timeline-cursor').style.left = (video.currentTime / dur * 100) + '%';
@@ -1599,9 +1613,9 @@ function setupEditorOnce() {
       e.preventDefault();
       if (video.paused) video.play(); else video.pause();
     } else if (key === 'i') {
-      $('#btn-cut-start').click();
+      $('#btn-mark-start').click();
     } else if (key === 'o') {
-      $('#btn-cut-end').click();
+      $('#btn-mark-end').click();
     } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
       e.preventDefault();
       const step = e.shiftKey ? 5 : 1;
@@ -1810,11 +1824,19 @@ function pct(seconds) {
 
 function updateTrimInfo() {
   const dur = $('#editor-video').duration;
+  const zone = markedZone();
+  $('#btn-apply-trim').disabled = !zone;
+  $('#btn-remove-zone').disabled = !zone;
   const hasTrim = state.trimStart !== null || state.trimEnd !== null;
-  $('#trim-start-display').textContent = formatTime(state.trimStart ?? 0);
-  $('#trim-end-display').textContent = state.trimEnd !== null
-    ? formatTime(state.trimEnd)
-    : (hasTrim ? formatTime(dur) : 'final');
+  $('#btn-trim-reset').classList.toggle('hidden', !hasTrim);
+  let text = 'Marca el inicio y el final de una zona.';
+  if (zone) {
+    text = `Zona marcada: ${formatTime(zone.start)} → ${formatTime(zone.end)}`;
+  } else if (hasTrim) {
+    text = `Vídeo recortado: ${formatTime(state.trimStart ?? 0)} → ${formatTime(state.trimEnd ?? dur)}`;
+  }
+  $('#trim-info').textContent = text;
+  $('#trim-info').title = text;
 }
 
 function renderTimeline() {
@@ -1822,31 +1844,31 @@ function renderTimeline() {
   const video = $('#editor-video');
   const dur = video.duration;
   const track = $('#timeline-track');
-  track.querySelectorAll('.timeline-bar, .timeline-mark').forEach(n => n.remove());
+  track.querySelectorAll('.timeline-bar, .timeline-mark, .timeline-cut').forEach(n => n.remove());
   $('#time-total').textContent = formatTime(dur);
   updateTrimInfo();
 
   if (!Number.isFinite(dur) || dur <= 0) return;
 
-  // Zona de recorte (lo que se conserva)
-  const trim = $('#timeline-trim');
-  if (state.trimStart === null && state.trimEnd === null) {
-    trim.style.display = 'none';
-  } else {
-    const a = state.trimStart ?? 0;
-    const b = state.trimEnd ?? dur;
-    trim.style.display = 'block';
-    trim.style.left = pct(a) + '%';
-    trim.style.width = Math.max(0, pct(b) - pct(a)) + '%';
+  // Zona marcada (aún sin aplicar)
+  const mark = $('#timeline-trim');
+  const zone = markedZone();
+  mark.style.display = zone ? 'block' : 'none';
+  if (zone) {
+    mark.style.left = pct(zone.start) + '%';
+    mark.style.width = Math.max(0, pct(zone.end) - pct(zone.start)) + '%';
   }
 
-  // Cortes quitados, en gris
-  state.cuts.forEach(c => {
+  // Lo que no sale en el vídeo, en gris: fuera del recorte y los tramos borrados
+  const gone = [...state.cuts];
+  if (state.trimStart !== null) gone.push({ start: 0, end: state.trimStart, trim: true });
+  if (state.trimEnd !== null) gone.push({ start: state.trimEnd, end: dur, trim: true });
+  gone.forEach(c => {
     const zone = document.createElement('div');
     zone.className = 'timeline-cut';
     zone.style.left = pct(c.start) + '%';
     zone.style.width = Math.max(0.3, pct(c.end) - pct(c.start)) + '%';
-    zone.title = `Corte ${formatTime(c.start)} - ${formatTime(c.end)}`;
+    zone.title = `${c.trim ? 'Recortado' : 'Tramo borrado'}: ${formatTime(c.start)} - ${formatTime(c.end)}`;
     track.appendChild(zone);
   });
 
@@ -1878,30 +1900,68 @@ function renderTimeline() {
   updateCursor();
 }
 
-// Recorte
-$('#btn-trim-start').addEventListener('click', () => {
-  state.trimStart = $('#editor-video').currentTime;
-  if (state.trimEnd !== null && state.trimEnd <= state.trimStart) state.trimEnd = null;
+// ---------- Editor: marcar, recortar y borrar tramos ----------
+// Las marcas solo eligen una zona; no cambian nada hasta pulsar
+// «Recortar» (se queda solo esa zona) o «Borrar tramo» (se quita esa zona).
+function markedZone() {
+  const { markStart: a, markEnd: b } = state;
+  if (a === null && b === null) return null;
+  return { start: a ?? (state.trimStart ?? 0), end: b ?? (state.trimEnd ?? $('#editor-video').duration) };
+}
+
+function clearMarks() {
+  state.markStart = null;
+  state.markEnd = null;
+}
+
+$('#btn-mark-start').addEventListener('click', () => {
+  state.markStart = $('#editor-video').currentTime;
+  if (state.markEnd !== null && state.markEnd <= state.markStart) state.markEnd = null;
   renderTimeline();
 });
 
-$('#btn-trim-end').addEventListener('click', () => {
+$('#btn-mark-end').addEventListener('click', () => {
   const t = $('#editor-video').currentTime;
-  if (state.trimStart !== null && t <= state.trimStart) {
-    alert('El fin del recorte debe ser posterior al inicio.');
+  if (state.markStart !== null && t <= state.markStart) {
+    alert('El final tiene que ir después del inicio.');
     return;
   }
-  state.trimEnd = t;
+  state.markEnd = t;
   renderTimeline();
+});
+
+$('#btn-apply-trim').addEventListener('click', () => {
+  const zone = markedZone();
+  if (!zone) return;
+  const start = Math.max(zone.start, state.trimStart ?? 0);
+  const end = Math.min(zone.end, state.trimEnd ?? Infinity);
+  if (!(end - start > 0.1)) {
+    alert('La zona marcada está fuera del vídeo recortado.');
+    return;
+  }
+  snapshot();
+  state.trimStart = start > 0.01 ? start : null;
+  state.trimEnd = end < $('#editor-video').duration - 0.01 ? end : null;
+  clearMarks();
+  $('#editor-video').currentTime = start;
+  renderTimeline();
+});
+
+$('#btn-remove-zone').addEventListener('click', () => {
+  const zone = markedZone();
+  if (!zone) return;
+  clearMarks();
+  addCut(zone.start, zone.end);
 });
 
 $('#btn-trim-reset').addEventListener('click', () => {
+  snapshot();
   state.trimStart = null;
   state.trimEnd = null;
   renderTimeline();
 });
 
-// ---------- Editor: cortes del medio ----------
+// ---------- Editor: tramos borrados ----------
 function addCut(start, end) {
   if (!(end > start)) return;
   snapshot();
@@ -1916,8 +1976,9 @@ function renderCuts() {
   const list = $('#cuts-list');
   list.innerHTML = '';
   if (state.cuts.length === 0) {
-    list.innerHTML = '<p class="hint">No hay cortes.</p>';
+    list.innerHTML = '<p class="hint">No hay tramos borrados.</p>';
   }
+  $('#btn-clear-cuts').classList.toggle('hidden', state.cuts.length < 2);
   state.cuts.forEach((c, i) => {
     const item = document.createElement('div');
     item.className = 'cut-item';
@@ -1925,7 +1986,8 @@ function renderCuts() {
     label.textContent = `${formatTime(c.start)} → ${formatTime(c.end)} (${(c.end - c.start).toFixed(1)} s)`;
     const del = document.createElement('button');
     del.className = 'btn-secondary';
-    del.textContent = 'Borrar';
+    del.textContent = 'Recuperar';
+    del.title = 'Vuelve a poner este tramo en el vídeo';
     del.onclick = () => {
       snapshot();
       state.cuts.splice(i, 1);
@@ -1936,74 +1998,13 @@ function renderCuts() {
     item.appendChild(del);
     list.appendChild(item);
   });
-  const pending = $('#cut-pending');
-  pending.style.display = state.cutStart === null ? 'none' : 'block';
-  pending.textContent = state.cutStart === null ? '' : `Corte desde ${formatTime(state.cutStart)}`;
 }
-
-$('#btn-cut-start').addEventListener('click', () => {
-  state.cutStart = $('#editor-video').currentTime;
-  renderCuts();
-});
-
-$('#btn-cut-end').addEventListener('click', () => {
-  const t = $('#editor-video').currentTime;
-  if (state.cutStart === null) {
-    alert('Primero marca el inicio del corte.');
-    return;
-  }
-  if (t <= state.cutStart) {
-    alert('El fin del corte debe ser posterior al inicio.');
-    return;
-  }
-  addCut(state.cutStart, t);
-  state.cutStart = null;
-  renderCuts();
-});
 
 $('#btn-clear-cuts').addEventListener('click', () => {
   snapshot();
   state.cuts = [];
-  state.cutStart = null;
   renderCuts();
   renderTimeline();
-});
-
-// Busca silencios en el audio y los añade como cortes (el usuario los revisa en la lista)
-$('#btn-find-silences').addEventListener('click', async () => {
-  const rec = state.currentVideoFile;
-  if (!rec) return;
-  const btn = $('#btn-find-silences');
-  btn.disabled = true;
-  btn.textContent = 'Buscando…';
-  try {
-    const res = await window.tnextloom.detectSilences({
-      filePath: rec.path,
-      noiseDb: Number($('#silence-db').value),
-      minSec: 1
-    });
-    if (!res.success) {
-      alert('No se pudieron buscar silencios: ' + res.error);
-      return;
-    }
-    // Se deja medio segundo de margen a cada lado para no cortar las palabras
-    const cuts = res.silences
-      .map(s => ({ start: s.start + 0.25, end: s.end - 0.25 }))
-      .filter(c => c.end - c.start >= 0.5);
-    if (cuts.length === 0) {
-      alert('No se han encontrado silencios largos con este umbral.');
-      return;
-    }
-    const total = cuts.reduce((sum, c) => sum + (c.end - c.start), 0);
-    if (!confirm(`Se han encontrado ${cuts.length} silencios que suman ${total.toFixed(1)} s. ¿Quitarlos?`)) return;
-    cuts.forEach(c => state.cuts.push(c));
-    state.cuts.sort((a, b) => a.start - b.start);
-    renderCuts();
-    renderTimeline();
-  } finally {
-    btn.disabled = false;
-    btn.textContent = 'Quitar silencios';
-  }
 });
 
 // ---------- Editor: exportar ----------

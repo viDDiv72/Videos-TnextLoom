@@ -208,26 +208,20 @@
 
           <div class="editor-timeline">
             <div class="timeline-controls">
-              <button class="btn-secondary" id="btn-trim-start">Marcar inicio</button>
-              <button class="btn-secondary" id="btn-trim-end">Marcar fin</button>
-              <button class="btn-secondary" id="btn-trim-reset">Quitar recorte</button>
-              <div class="trim-info">
-                Recorte: <span id="trim-start-display">00:00</span> — <span id="trim-end-display">--:--</span>
-              </div>
-              <button class="btn-secondary" id="btn-cut-start">Inicio de corte</button>
-              <button class="btn-secondary" id="btn-cut-end">Fin de corte</button>
-              <div class="trim-info" id="cut-pending" style="display:none"></div>
-              <select id="silence-db" title="Umbral de silencio">
-                <option value="-30">Silencio: estricto (-30 dB)</option>
-                <option value="-35" selected>Silencio: normal (-35 dB)</option>
-                <option value="-40">Silencio: suave (-40 dB)</option>
-              </select>
-              <button class="btn-secondary" id="btn-find-silences">Quitar silencios</button>
+              <button class="btn-secondary" id="btn-mark-start" title="Marca el inicio de la zona en el punto actual (tecla I)">Marcar inicio</button>
+              <button class="btn-secondary" id="btn-mark-end" title="Marca el final de la zona en el punto actual (tecla O)">Marcar fin</button>
+              <span class="timeline-sep"></span>
+              <button class="btn-secondary" id="btn-apply-trim" title="El vídeo se queda solo con la zona marcada" disabled>Recortar</button>
+              <button class="btn-secondary" id="btn-remove-zone" title="Quita la zona marcada y deja el resto" disabled>Borrar tramo</button>
               <span class="spacer"></span>
               <button class="btn-secondary" id="btn-undo" title="Deshacer (Ctrl+Z)">Deshacer</button>
               <button class="btn-primary" id="btn-export">Exportar vídeo</button>
             </div>
-            <p class="hint shortcuts">Atajos: Espacio reproducir · I / O inicio y fin de corte · ← → 1 s (Mayús 5 s) · Supr borrar efecto · Ctrl+Z deshacer · Esc herramienta Mover</p>
+            <div class="trim-status">
+              <span class="trim-info" id="trim-info"></span>
+              <button class="link-btn hidden" id="btn-trim-reset" title="Vuelve a mostrar el vídeo entero">Ver vídeo entero</button>
+            </div>
+            <p class="hint shortcuts">Atajos: Espacio reproducir · I / O marcar inicio y fin · ← → 1 s (Mayús 5 s) · Supr borrar efecto · Ctrl+Z deshacer · Esc herramienta Mover</p>
             <div class="timeline" id="timeline">
               <div class="timeline-track" id="timeline-track">
                 <div class="timeline-trim" id="timeline-trim"></div>
@@ -251,10 +245,10 @@
               <div id="effects-list"></div>
             </div>
             <div class="editor-effects">
-              <h3>Cortes</h3>
-              <p class="hint">Los tramos cortados no salen en el vídeo exportado. Borra un corte para deshacerlo.</p>
+              <h3>Tramos borrados</h3>
+              <p class="hint">No salen en el vídeo exportado. Pulsa «Recuperar» para volver a ponerlos.</p>
               <div id="cuts-list"></div>
-              <button class="btn-secondary" id="btn-clear-cuts">Quitar todos los cortes</button>
+              <button class="btn-secondary hidden" id="btn-clear-cuts">Recuperar todos</button>
             </div>
             <div class="editor-comments">
               <h3>Comentarios</h3>

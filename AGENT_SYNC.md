@@ -146,6 +146,14 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
+- **Editor: recorte más sencillo y sin «Quitar silencios»** (Claude, 19/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.8).
+  - Abajo quedan «Marcar inicio» y «Marcar fin» (teclas I y O) para elegir una zona (`state.markStart`/`markEnd`, sin guardar). «Recortar» deja solo esa zona (`trimStart`/`trimEnd`) y «Borrar tramo» la quita (se guarda en `cuts`, como antes). «Ver vídeo entero» deshace el recorte.
+  - El editor reproduce ya como quedará: salta a `trimStart`, se para en `trimEnd` y salta los tramos borrados. En la línea de tiempo, en morado lo marcado y en gris lo que no sale.
+  - Deshacer también incluye el recorte. El panel «Cortes» pasa a «Tramos borrados» con el botón «Recuperar».
+  - Quitados el selector de silencio, «Quitar silencios», «Inicio/Fin de corte» y `detect-silences` (`main.js`, `preload.js`). Las ediciones guardadas no cambian de formato.
+  - Arreglado: las zonas grises de cortes deshechos se quedaban en la línea de tiempo.
+  - Probado en la app de Windows con ratón y teclas: marcar, recortar, borrar tramo, deshacer, recuperar y exportar (2–8,5 s dio 6,5 s).
+
 - **GIF animados como efecto «Imagen»** (Claude, 17/12/2026, pedido por el usuario). Publicado en la 1.4.8.
   - El GIF se guarda entero en `images` del `.edit.json` (máximo 20 MB, `GIF_MAX_MB`). Vista previa: `decodeGif` y `fxImageFrame` en `effects.js`. Se repite en bucle desde el inicio del efecto y solo se mueve al reproducir.
   - Exportación: `buildExportData` manda `gif: {cx, cy, w, h, rot}` y FFmpeg anima el archivo original. El GIF sigue el tiempo del vídeo original, así que los cortes también saltan su parte.

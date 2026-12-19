@@ -748,35 +748,6 @@ function probeInfo(filePath) {
   });
 }
 
-// Silencios del audio: [{ start, end }] en segundos
-ipcMain.handle('detect-silences', async (e, { filePath, noiseDb = -35, minSec = 1 }) => {
-  try {
-    const info = await probeInfo(filePath);
-    if (!/Audio:/.test(info)) return { success: false, error: 'El vídeo no tiene audio' };
-    const log = await new Promise((resolve) => {
-      const proc = spawn(ffmpegPath, ['-hide_banner', '-nostdin', '-i', filePath, '-vn',
-        '-af', `silencedetect=noise=${noiseDb}dB:d=${minSec}`, '-f', 'null', '-'], { windowsHide: true });
-      let stderr = '';
-      proc.stderr.on('data', (d) => { stderr += d.toString(); });
-      proc.on('close', () => resolve(stderr));
-      proc.on('error', () => resolve(''));
-    });
-    const silences = [];
-    let open = null;
-    for (const line of log.split(/\r?\n/)) {
-      const st = /silence_start: ([\d.]+)/.exec(line);
-      if (st) open = parseFloat(st[1]);
-      const en = /silence_end: ([\d.]+)/.exec(line);
-      if (en && open !== null) {
-        silences.push({ start: open, end: parseFloat(en[1]) });
-        open = null;
-      }
-    }
-    return { success: true, silences };
-  } catch (err) {
-    return { success: false, error: err.message };
-  }
-});
 
 ipcMain.handle('export-video', async (e, { sourcePath, width, height, duration, trimStart, trimEnd, overlays, zooms, blurs, cuts, tempOutput }) => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'tnextloom-'));

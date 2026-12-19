@@ -66,7 +66,6 @@ contextBridge.exposeInMainWorld('tnextloom', {
   bubbleLayout: (displayId) => ipcRenderer.invoke('bubble-layout', displayId),
   stageLayout: (sourceId, displayId) => ipcRenderer.invoke('stage-layout', { sourceId, displayId }),
   setBubbleOffset: (opts) => ipcRenderer.send('set-bubble-offset', opts),
-  detectSilences: (opts) => ipcRenderer.invoke('detect-silences', opts),
   getAppVersion: () => ipcRenderer.invoke('app-version'),
   teleprompterCommand: (action) => ipcRenderer.send('teleprompter-command', action),
   startTeleprompter: () => ipcRenderer.send('teleprompter-start'),
