@@ -148,7 +148,7 @@ npm run build:win  # instalador NSIS en dist/
 
 ## 7. Historial (lo último arriba)
 
-- **Editor más visual y teleprompter más cómodo** (Claude, 19/12/2026, pedido y aprobado por el usuario). Sin publicar todavía (posterior a 1.4.9).
+- **Editor más visual y teleprompter más cómodo** (Claude, 19/12/2026, pedido y aprobado por el usuario). Publicado en la 1.5.0.
   - Línea de tiempo (`src/renderer/timeline.js`, nuevo, se carga antes que `app.js`): miniaturas (`buildThumbs`, con un `<video>` aparte) y onda de sonido (`audio-peaks` en `main.js`, con FFmpeg; `null` si no hay sonido).
   - Los efectos se arrastran y se estiran por los bordes; los que coinciden van en filas distintas (`effectLanes`). Los tiradores amarillos recortan el principio y el final (`trimStart`/`trimEnd`). El formato de `.edit.json` no cambia.
   - Una sola barra de reproducción: el vídeo ya no usa `controls`. Play, volumen, pantalla completa, deshacer, **rehacer** (Ctrl+Y o Ctrl+Mayús+Z) y «?» con los atajos.
